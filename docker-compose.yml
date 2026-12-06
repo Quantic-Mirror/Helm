@@ -144,6 +144,13 @@ services:
       # Hister (History tab). Runs on hyperion, behind helm-hister-proxy
       # (user unit there, tailnet IP :9009). Override in .env if it moves.
       HISTER_URL: "${HISTER_URL:-https://100.79.12.117:9009}"
+      # Server-to-server LeafWiki calls (Teachings tab "Send to Wiki" button,
+      # see helm_server.py send_verse_to_leafwiki()) go straight to the
+      # leafwiki container over the internal docker network -- plain HTTP,
+      # no TLS/cookie-rewriting needed since it's not a browser. Same admin
+      # password LeafWiki itself was seeded with above.
+      LEAFWIKI_INTERNAL_URL: "http://leafwiki:8080"
+      LEAFWIKI_ADMIN_PASSWORD: "${LEAFWIKI_ADMIN_PASSWORD:-}"
     command: ["python3", "helm_server.py", "8443"]
 
   # ── LeafWiki (self-hosted markdown wiki, iframed into the Wiki tab) ─────────

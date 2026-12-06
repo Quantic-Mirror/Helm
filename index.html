@@ -2725,12 +2725,26 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
 #dhamma-list { display: flex; flex-direction: column; gap: 2px; }
 .dhamma-verse {
   display: flex;
+  align-items: flex-start;
   gap: 14px;
   padding: 10px 4px;
   border-bottom: 1px solid var(--border);
   font-size: 13px;
   line-height: 1.5;
 }
+.dhamma-verse-actions { flex-shrink: 0; }
+.dhamma-wiki-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.dhamma-wiki-btn:hover { color: var(--accent); border-color: var(--accent); }
 .dhamma-verse-cite {
   flex-shrink: 0;
   width: 64px;
@@ -12534,7 +12548,30 @@ function renderDhammaQuote() {
   document.getElementById('dhamma-quote-text').textContent = verse.text;
   document.getElementById('dhamma-quote-meta').innerHTML =
     `<a href="${escHtml(verse.url)}" target="_blank" rel="noopener">${escHtml(verse.citation)}</a>` +
-    ` · ${escHtml(verse.chapter)} · ${escHtml(DHAMMA_DATA.translator)}, SuttaCentral (CC0)`;
+    ` · ${escHtml(verse.chapter)} · ${escHtml(DHAMMA_DATA.translator)}, SuttaCentral (CC0)` +
+    ` <button class="dhamma-wiki-btn" onclick="sendVerseToWiki(${verse.n})" title="Send to Wiki">📓 Send to Wiki</button>`;
+}
+
+function sendVerseToWiki(n) {
+  if (!DHAMMA_DATA) return;
+  const verse = DHAMMA_DATA.verses.find(v => v.n === n);
+  if (!verse) return;
+  fetch('/api/dhamma/send-to-wiki', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: verse.text,
+      citation: verse.citation,
+      chapter: verse.chapter,
+      url: verse.url,
+      translator: DHAMMA_DATA.translator,
+    }),
+  }).then(r => r.json().then(data => ({ ok: r.ok, data }))).then(({ ok, data }) => {
+    if (!ok || !data.ok) throw new Error((data && data.message) || 'request failed');
+    toast(`✓ ${verse.citation} sent to Favorite Verses in the wiki`);
+  }).catch(err => {
+    toast(`Could not send to wiki: ${err.message}`);
+  });
 }
 
 function renderDhammaList() {
@@ -12553,6 +12590,7 @@ function renderDhammaList() {
     html += `<div class="dhamma-verse">
       <div class="dhamma-verse-cite"><a href="${escHtml(v.url)}" target="_blank" rel="noopener">${escHtml(v.citation)}</a></div>
       <div class="dhamma-verse-text">${escHtml(v.text)}</div>
+      <div class="dhamma-verse-actions"><button class="dhamma-wiki-btn" onclick="sendVerseToWiki(${v.n})" title="Send to Wiki">📓</button></div>
     </div>`;
   });
   list.innerHTML = html;
