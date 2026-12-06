@@ -2685,6 +2685,72 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
 }
 .net-none { color: var(--text-dim); font-family: var(--font-body); }
 
+/* ── BUDDHIST TEACHINGS PAGE ───────────────────────────────────────────────── */
+#dhamma-page {
+  padding: 20px 24px;
+  min-height: calc(100vh - 56px);
+  max-width: 760px;
+  margin: 0 auto;
+}
+#dhamma-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+#dhamma-quote {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px 32px;
+  margin-bottom: 28px;
+}
+#dhamma-quote-text {
+  font-family: var(--font-display);
+  font-size: 19px;
+  line-height: 1.55;
+  color: var(--text);
+  margin-bottom: 14px;
+}
+#dhamma-quote-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+#dhamma-quote-meta a { color: var(--accent); text-decoration: none; }
+#dhamma-quote-meta a:hover { text-decoration: underline; }
+#dhamma-list { display: flex; flex-direction: column; gap: 2px; }
+.dhamma-verse {
+  display: flex;
+  gap: 14px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dhamma-verse-cite {
+  flex-shrink: 0;
+  width: 64px;
+  color: var(--text-muted);
+  font-family: monospace;
+  font-size: 11px;
+  padding-top: 2px;
+}
+.dhamma-verse-cite a { color: inherit; text-decoration: none; }
+.dhamma-verse-cite a:hover { color: var(--accent); text-decoration: underline; }
+.dhamma-verse-text { color: var(--text); }
+#dhamma-chapter-heading {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 22px 0 8px;
+}
+#dhamma-chapter-heading:first-child { margin-top: 0; }
+
 /* ── NEWS PAGE ──────────────────────────────────────────────────────────────── */
 #news-page {
   padding: 20px 24px;
@@ -3097,6 +3163,7 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
     <a class="tab-btn" href="#feeds" data-tab="feeds">📺 YouTube Feeds</a>
     <a class="tab-btn" href="#news" data-tab="news">📰 News</a>
     <a class="tab-btn" href="#calendar" data-tab="calendar">📅 Calendar</a>
+    <a class="tab-btn" href="#dhamma" data-tab="dhamma">☸ Teachings</a>
     <a class="tab-btn" href="#services" data-tab="services">🖥 Services</a>
     <a class="tab-btn" href="#music" data-tab="music">🎵 Music</a>
     <a class="tab-btn" href="#leafwiki" data-tab="leafwiki">📓 Wiki</a>
@@ -3241,6 +3308,27 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
     </div>
   </div>
   <div id="cal-page-body"></div>
+</div>
+
+<!-- BUDDHIST TEACHINGS PAGE — quote-of-the-day from the Dhammapada (Bhikkhu
+     Sujato's CC0 translation via SuttaCentral), plus a browsable full text.
+     Data lives in dhammapada.json (static, served as-is), loaded once into
+     DHAMMA_DATA by loadDhammaData(). Adding more texts (Udana, Theragatha,
+     etc.) later just means adding another static JSON file and a select
+     option — see CLAUDE.md's tab-add recipe for the pattern this follows. -->
+<div id="dhamma-page" style="display:none">
+  <div id="dhamma-topbar">
+    <button class="btn primary" id="btn-dhamma-shuffle">🔀 Random Verse</button>
+    <button class="btn" id="btn-dhamma-today">☀ Quote of the Day</button>
+    <select id="dhamma-chapter-select" class="btn" style="cursor:pointer">
+      <option value="">Browse: all chapters</option>
+    </select>
+  </div>
+  <div id="dhamma-quote">
+    <div id="dhamma-quote-text">Loading…</div>
+    <div id="dhamma-quote-meta"></div>
+  </div>
+  <div id="dhamma-list"></div>
 </div>
 
 <!-- LOG PAGE: quantified-event log (tea, weed, push-ups, ...) — free-form
@@ -3675,6 +3763,10 @@ const SERVICES_POLL_MS = 2 * 60 * 1000;
 let logsData = [];
 let logsPollTimer = null;
 const LOGS_POLL_MS = 15 * 1000;
+let DHAMMA_DATA = null;        // loaded once from dhammapada.json by loadDhammaData()
+let DHAMMA_LOAD_PROMISE = null;
+let dhammaChapterFilter = '';  // '' = all chapters; else exact chapter string
+let dhammaOverrideVerse = null; // set by Shuffle/Quote-of-Day buttons; null = derive from date
 
 // Unread-mail indicator state. Declared HERE, with the other early globals,
 // because switchTab() calls setDocumentTitle() and switchTab(initialTab) runs
@@ -9487,6 +9579,7 @@ function switchTab(tab) {
   show('feeds-page',     tab === 'feeds');
   show('news-page',      tab === 'news');
   show('calendar-page',  tab === 'calendar');
+  show('dhamma-page',    tab === 'dhamma');
   show('services-page',  tab === 'services');
   show('music-page',     tab === 'music');
   show('leafwiki-page',  tab === 'leafwiki');
@@ -9499,12 +9592,13 @@ function switchTab(tab) {
   show('topbar-tools', tab === 'dashboard');
   show('btn-add-bm-top', tab === 'bookmarks');
 
-  const titles = { dashboard: 'Helm', bookmarks: 'Helm — Bookmarks', feeds: 'Helm — YouTube Feeds', news: 'Helm — News', calendar: 'Helm — Calendar', log: 'Helm — Log', services: 'Helm — Services', backups: 'Helm — Backup Pipeline', music: 'Helm — Music', logs: 'Helm — Logs', leafwiki: 'Helm — Wiki', journal: 'Helm — Journal', reader: 'Helm — Reader', hister: 'Helm — History' };
+  const titles = { dashboard: 'Helm', bookmarks: 'Helm — Bookmarks', feeds: 'Helm — YouTube Feeds', news: 'Helm — News', calendar: 'Helm — Calendar', dhamma: 'Helm — Teachings', log: 'Helm — Log', services: 'Helm — Services', backups: 'Helm — Backup Pipeline', music: 'Helm — Music', logs: 'Helm — Logs', leafwiki: 'Helm — Wiki', journal: 'Helm — Journal', reader: 'Helm — Reader', hister: 'Helm — History' };
   setDocumentTitle(titles[tab] || 'Helm');
 
   if (tab === 'feeds')     renderFeeds();
   if (tab === 'news')      renderNews();
   if (tab === 'calendar')  renderCalendarPage();
+  if (tab === 'dhamma')    renderDhamma();
   if (tab === 'log')       renderLogPage();
   if (tab === 'dashboard') renderDashboard();
   if (tab === 'services')  { renderServicesPage(); startServicesPolling(); }
@@ -9864,6 +9958,23 @@ document.getElementById('btn-refresh-news').onclick = () => {
 document.getElementById('news-sort').onchange = (e) => {
   state.settings.newsSortMode = e.target.value;
   save(); renderNews();
+};
+
+document.getElementById('btn-dhamma-shuffle').onclick = () => {
+  if (!DHAMMA_DATA) return;
+  const pool = dhammaChapterFilter
+    ? DHAMMA_DATA.verses.filter(v => v.chapter === dhammaChapterFilter)
+    : DHAMMA_DATA.verses;
+  dhammaOverrideVerse = pool[Math.floor(Math.random() * pool.length)].n;
+  renderDhammaQuote();
+};
+document.getElementById('btn-dhamma-today').onclick = () => {
+  dhammaOverrideVerse = null;
+  renderDhammaQuote();
+};
+document.getElementById('dhamma-chapter-select').onchange = (e) => {
+  dhammaChapterFilter = e.target.value;
+  renderDhammaList();
 };
 
 document.getElementById('btn-refresh-all').onclick = async () => {
@@ -12370,6 +12481,83 @@ function getSortedNewsSources() {
 }
 
 // ── Render ────────────────────────────────────────────────────────────────────
+function loadDhammaData() {
+  if (DHAMMA_DATA) return Promise.resolve(DHAMMA_DATA);
+  if (DHAMMA_LOAD_PROMISE) return DHAMMA_LOAD_PROMISE;
+  DHAMMA_LOAD_PROMISE = fetch('dhammapada.json')
+    .then(r => r.json())
+    .then(data => { DHAMMA_DATA = data; return data; })
+    .catch(err => {
+      DHAMMA_LOAD_PROMISE = null;
+      console.error('Failed to load dhammapada.json', err);
+      throw err;
+    });
+  return DHAMMA_LOAD_PROMISE;
+}
+
+// Deterministic pick: same verse all day, every device, no server round-trip.
+// Not cryptographic — just a stable hash of today's date string into the
+// verse range, so "today" means the same thing regardless of timezone drift
+// within a single calendar day on this machine.
+function dhammaVerseOfTheDay() {
+  const d = new Date();
+  const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  return (hash % 423) + 1;
+}
+
+function renderDhamma() {
+  const quoteEl = document.getElementById('dhamma-quote-text');
+  quoteEl.textContent = 'Loading…';
+  loadDhammaData().then(data => {
+    const select = document.getElementById('dhamma-chapter-select');
+    if (select.options.length === 1) {
+      data.chapters.forEach(ch => {
+        const opt = document.createElement('option');
+        opt.value = ch; opt.textContent = ch;
+        select.appendChild(opt);
+      });
+    }
+    select.value = dhammaChapterFilter;
+    renderDhammaQuote();
+    renderDhammaList();
+  }).catch(() => {
+    quoteEl.textContent = 'Could not load dhammapada.json.';
+  });
+}
+
+function renderDhammaQuote() {
+  if (!DHAMMA_DATA) return;
+  const n = dhammaOverrideVerse || dhammaVerseOfTheDay();
+  const verse = DHAMMA_DATA.verses.find(v => v.n === n) || DHAMMA_DATA.verses[0];
+  document.getElementById('dhamma-quote-text').textContent = verse.text;
+  document.getElementById('dhamma-quote-meta').innerHTML =
+    `<a href="${escHtml(verse.url)}" target="_blank" rel="noopener">${escHtml(verse.citation)}</a>` +
+    ` · ${escHtml(verse.chapter)} · ${escHtml(DHAMMA_DATA.translator)}, SuttaCentral (CC0)`;
+}
+
+function renderDhammaList() {
+  if (!DHAMMA_DATA) return;
+  const list = document.getElementById('dhamma-list');
+  const verses = dhammaChapterFilter
+    ? DHAMMA_DATA.verses.filter(v => v.chapter === dhammaChapterFilter)
+    : DHAMMA_DATA.verses;
+  let html = '';
+  let lastChapter = null;
+  verses.forEach(v => {
+    if (v.chapter !== lastChapter) {
+      html += `<div id="dhamma-chapter-heading">${escHtml(v.chapter)}</div>`;
+      lastChapter = v.chapter;
+    }
+    html += `<div class="dhamma-verse">
+      <div class="dhamma-verse-cite"><a href="${escHtml(v.url)}" target="_blank" rel="noopener">${escHtml(v.citation)}</a></div>
+      <div class="dhamma-verse-text">${escHtml(v.text)}</div>
+    </div>`;
+  });
+  list.innerHTML = html;
+}
+
 function renderNews() {
   ensureNewsSources();
 
