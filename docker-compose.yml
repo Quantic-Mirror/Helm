@@ -152,6 +152,21 @@ services:
       LEAFWIKI_INTERNAL_URL: "http://leafwiki:8080"
       LEAFWIKI_ADMIN_PASSWORD: "${LEAFWIKI_ADMIN_PASSWORD:-}"
     command: ["python3", "helm_server.py", "8443"]
+    # Liveness probe: helm_server.py has been observed to deadlock (process
+    # alive, port still listening/accepting, but every request hangs forever)
+    # rather than crash -- `restart: unless-stopped` alone never catches that
+    # since Docker only restarts on process exit. This probe hits the
+    # unauthenticated /api/health route on localhost *inside* the container;
+    # three consecutive failures -> Docker marks the container "unhealthy",
+    # and the autoheal sidecar below (watching for that status) restarts it.
+    healthcheck:
+      test: ["CMD", "curl", "-ksf", "--max-time", "5", "https://localhost:8443/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "autoheal=true"
 
   # ── LeafWiki (self-hosted markdown wiki, iframed into the Wiki tab) ─────────
   # LeafWiki only speaks plain HTTP itself (see leafwiki-proxy below for the
@@ -216,6 +231,19 @@ services:
       # on helm's published port (8443).
       HELM_FRAME_ORIGINS: "${LEAFWIKI_FRAME_ORIGINS:-https://${SERVER_HOST:-localhost}:8443}"
     command: ["python3", "helm_tls_proxy.py", "9004", "8080", "leafwiki"]
+    # See the helm service's healthcheck comment above -- same deadlock risk,
+    # same autoheal fix. No /api/health on the proxy, so just confirm the
+    # TLS listener is still accepting and forwarding (any HTTP status back
+    # from curl, including a redirect/4xx, proves it's alive; only a hang or
+    # connection failure fails the check).
+    healthcheck:
+      test: ["CMD", "curl", "-ksf", "--max-time", "5", "-o", "/dev/null", "https://localhost:9004/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "autoheal=true"
 
   # ── DailyTxT (self-hosted encrypted diary, iframed into the Journal tab) ───
   # DailyTxT only speaks plain HTTP itself (see dailytxt-proxy below for the
@@ -272,6 +300,14 @@ services:
       # on helm's published port (8443).
       HELM_FRAME_ORIGINS: "${DAILYTXT_FRAME_ORIGINS:-https://${SERVER_HOST:-localhost}:8443}"
     command: ["python3", "helm_tls_proxy.py", "9005", "80", "dailytxt"]
+    healthcheck:
+      test: ["CMD", "curl", "-ksf", "--max-time", "5", "-o", "/dev/null", "https://localhost:9005/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "autoheal=true"
 
   # ── FreshRSS (self-hosted RSS reader, iframed into the Reader tab) ─────────
   # Runs on FreshRSS's built-in SQLite database, so there is no separate DB
@@ -326,6 +362,14 @@ services:
       HELM_TLS_KEY: "/app/state/key.pem"
       HELM_FRAME_ORIGINS: "${FRESHRSS_FRAME_ORIGINS:-https://${SERVER_HOST:-localhost}:8443}"
     command: ["python3", "helm_tls_proxy.py", "9007", "80", "freshrss", "keep-redirects"]
+    healthcheck:
+      test: ["CMD", "curl", "-ksf", "--max-time", "5", "-o", "/dev/null", "https://localhost:9007/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "autoheal=true"
 
   # ── SearXNG metasearch engine (powering the Search widget) ──────────────────
   # The frontend populates the Searx engine URL dynamically from /api/config,
@@ -350,6 +394,24 @@ services:
   # backup scripts call emit_event.py, which POSTs each event straight to
   # helm_server.py's token-authed POST /api/backup-events. There used to be a
   # rabbitmq broker + a backup-worker drainer container; both are gone.
+
+  # ── Autoheal: restarts any container Docker marks "unhealthy" ──────────────
+  # `restart: unless-stopped` only fires when a container's process actually
+  # exits -- it does nothing for the deadlock failure mode seen on helm and
+  # the three TLS proxies (process alive, port open, every request just hangs
+  # forever). The healthchecks above catch that and flip status to
+  # "unhealthy"; this watches for that label and runs `docker restart` on the
+  # affected container. Needs the host's docker.sock to issue the restart.
+  autoheal:
+    image: willfarrell/autoheal:latest
+    container_name: autoheal
+    restart: unless-stopped
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: "autoheal"
+      AUTOHEAL_INTERVAL: "30"
+      AUTOHEAL_START_PERIOD: "30"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
 # ── Network: all containers on an isolated bridge so they can reach each other
 # by service name. The host (and LAN browsers) reach helm on published ports.
