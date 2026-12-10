@@ -11,8 +11,15 @@ This replaced a RabbitMQ broker + a drainer process (backup_event_worker.py)
 that existed only to buffer a handful of status events a day — same "reuse
 what's already running, don't stand up new infra" bias as the rest of the
 repo. Trade-off: without the broker, an event emitted while helm_server.py is
-unreachable is retried for ~3 minutes and then dropped. That's acceptable —
-the backup scripts already treat emit_event.py as non-fatal telemetry.
+unreachable is retried for ~3 minutes and then dropped... except that now it
+isn't dropped: a failed post is appended to a local queue file and retried
+opportunistically the next time this script runs successfully for ANY stage.
+This exists because backup-now.service's ExecStop (the hyperion_backup
+stage) fires at logout, and on a full shutdown tailscaled is torn down in
+the same second as the user session -- the POST has no network to use and
+times out on every single run, with nothing else around to ever retry it.
+The queue+opportunistic-flush means the next backup script that runs with
+working network (even for an unrelated stage) clears the backlog.
 
 Used as a CLI, from the backup scripts (separate repo):
     python3 emit_event.py <stage> <status> [--name NAME] [--message MSG] [--data JSON]
@@ -24,6 +31,8 @@ Config (all env, with defaults):
                             next to this script, or ~/.config/helm/backup_token.txt)
     HELM_CA_FILE          CA cert to verify HELM_URL's TLS against
     HELM_TLS_INSECURE     set truthy to skip TLS verification (ok on a Tailscale link)
+    HELM_EVENT_QUEUE_FILE  where undelivered events wait for retry
+                            (default ~/.local/state/helm/pending_backup_events.jsonl)
 """
 
 import argparse
@@ -40,6 +49,10 @@ import uuid
 HELM_URL          = os.environ.get("HELM_URL", "http://localhost:8080")
 HELM_CA_FILE      = os.environ.get("HELM_CA_FILE", "")
 HELM_TLS_INSECURE = os.environ.get("HELM_TLS_INSECURE", "").strip().lower() not in ("", "0", "false", "no")
+QUEUE_FILE        = os.environ.get(
+    "HELM_EVENT_QUEUE_FILE",
+    os.path.expanduser("~/.local/state/helm/pending_backup_events.jsonl"),
+)
 
 HOSTNAME = socket.gethostname().split(".")[0]
 
@@ -82,6 +95,68 @@ def _tls_context(url):
     return ssl.create_default_context()
 
 
+def _post_once(event, url, ctx, token):
+    """Single POST attempt, no retry. Raises on any failure."""
+    body = json.dumps(event).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("X-Backup-Token", token)
+    with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+        resp.read()
+
+
+def _queue_event(event):
+    """Persist an undeliverable event so a later run can retry it. Never
+    raises -- if even this fails (e.g. disk full), the event is just lost,
+    same as before this queue existed."""
+    try:
+        os.makedirs(os.path.dirname(QUEUE_FILE), exist_ok=True)
+        with open(QUEUE_FILE, "a") as f:
+            f.write(json.dumps(event) + "\n")
+    except OSError as e:
+        print(f"emit_event: could not queue event for retry: {e}", file=sys.stderr)
+
+
+def _flush_queue(url, ctx, token):
+    """Opportunistically deliver any events stranded by a past failure.
+    Best-effort and silent on failure -- a line that still can't be
+    delivered just stays queued for the next call. Never raises."""
+    if not os.path.exists(QUEUE_FILE):
+        return
+    try:
+        with open(QUEUE_FILE) as f:
+            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    except OSError:
+        return
+    if not lines:
+        return
+
+    remaining = []
+    delivered = 0
+    for line in lines:
+        try:
+            queued_event = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # drop unparseable lines rather than retry forever
+        try:
+            _post_once(queued_event, url, ctx, token)
+            delivered += 1
+        except Exception:
+            remaining.append(line)
+
+    try:
+        if remaining:
+            with open(QUEUE_FILE, "w") as f:
+                f.write("\n".join(remaining) + "\n")
+        else:
+            os.remove(QUEUE_FILE)
+    except OSError:
+        pass
+
+    if delivered:
+        print(f"emit_event: flushed {delivered} queued event(s) from a prior failure", file=sys.stderr)
+
+
 def post_event(event):
     """POST the event to helm_server.py's /api/backup-events.
 
@@ -90,23 +165,30 @@ def post_event(event):
     observed pattern that a scheduled run failing here succeeds on a manual
     retry moments later. An HTTP error response means the server WAS reached
     and answered, so fail immediately with the real reason.
+
+    Before sending the new event, opportunistically flush anything stranded
+    by a past failure (e.g. tailscaled disappearing mid-shutdown) -- this is
+    what actually clears a "stale" pipeline stage once connectivity is back,
+    since nothing else ever retries a dropped event. If all attempts for
+    THIS event are exhausted, it's queued too rather than dropped, and the
+    caller still gets a non-zero exit / raised error as before.
     """
     url = HELM_URL.rstrip("/") + "/api/backup-events"
     ctx = _tls_context(url)
     token = _backup_token()
-    body = json.dumps(event).encode("utf-8")
 
-    max_attempts = 6
+    _flush_queue(url, ctx, token)
+
+    try:
+        max_attempts = max(1, int(os.environ.get("HELM_EMIT_ATTEMPTS", "6")))
+    except ValueError:
+        max_attempts = 6
     delay_seconds = 30
     last_error = None
 
     for attempt in range(1, max_attempts + 1):
-        req = urllib.request.Request(url, data=body, method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("X-Backup-Token", token)
         try:
-            with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
-                resp.read()
+            _post_once(event, url, ctx, token)
             return
         except urllib.error.HTTPError as e:
             raise RuntimeError(
@@ -122,9 +204,11 @@ def post_event(event):
                 )
                 time.sleep(delay_seconds)
 
+    _queue_event(event)
     raise RuntimeError(
         f"could not reach {url} after {max_attempts} attempts "
-        f"over ~{max_attempts * delay_seconds}s: {last_error}"
+        f"over ~{max_attempts * delay_seconds}s: {last_error} "
+        f"(queued to {QUEUE_FILE} for retry)"
     )
 
 
