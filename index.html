@@ -2382,13 +2382,17 @@ body.theme-terminal .svc-dot-err::before { content: '[FAIL]'; color: var(--red);
 .bp-event-message { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Video picker: long titles must truncate, never push "Use this" off-screen */
-#musicx-video-picker .bp-event-row { align-items: center; }
-#musicx-video-picker .bp-event-name {
+#musicx-video-picker .bp-event-row,
+#musicx-explore-add-picker .bp-event-row { align-items: center; }
+#musicx-video-picker .bp-event-name,
+#musicx-explore-add-picker .bp-event-name {
   flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-#musicx-video-picker .bp-event-message { flex: 0 1 auto; max-width: 30%; }
-#musicx-video-picker .btn { flex-shrink: 0; }
+#musicx-video-picker .bp-event-message,
+#musicx-explore-add-picker .bp-event-message { flex: 0 1 auto; max-width: 30%; }
+#musicx-video-picker .btn,
+#musicx-explore-add-picker .btn { flex-shrink: 0; }
 
 /* ── MUSIC PAGE (Audio Grabber + musicXplorer merged) ───────────────────────── */
 #music-page { padding: 20px 24px; min-height: calc(100vh - 56px); }
@@ -12267,7 +12271,7 @@ function openMusicxVideoPicker(entry) {
     el.innerHTML = results.length
       ? `<div class="bp-events-list">${results.map(r => `
           <div class="bp-event-row">
-            <span class="bp-event-name">${escHtml(r.title)}</span>
+            <span class="bp-event-name" title="${escHtml(r.title)}">${escHtml(r.title)}</span>
             <span class="bp-event-message">${escHtml(r.uploader || '')}${r.duration ? ' · ' + escHtml(formatAudioDuration(r.duration)) : ''}</span>
             <button class="btn" data-musicx-pick="${escHtml(r.id)}">Use this</button>
           </div>`).join('')}</div>`
@@ -12359,7 +12363,7 @@ function openMusicxAddByArtist(artist) {
     el.innerHTML = results.length
       ? `<div class="bp-events-list">${results.map(r => `
           <div class="bp-event-row">
-            <span class="bp-event-name">${escHtml(r.title)}</span>
+            <span class="bp-event-name" title="${escHtml(r.title)}">${escHtml(r.title)}</span>
             <span class="bp-event-message">${escHtml(r.uploader || '')}${r.duration ? ' · ' + escHtml(formatAudioDuration(r.duration)) : ''}</span>
             <a class="btn" href="https://www.youtube.com/watch?v=${encodeURIComponent(r.id)}" target="_blank" rel="noopener" title="Open on YouTube to preview before adding">▶ Preview</a>
             <button class="btn" data-musicx-add-pick="${escHtml(r.id)}" data-title="${escHtml(r.title)}">Add</button>
