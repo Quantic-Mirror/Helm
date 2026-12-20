@@ -2381,6 +2381,15 @@ body.theme-terminal .svc-dot-err::before { content: '[FAIL]'; color: var(--red);
 .bp-event-name { color: var(--accent); flex-shrink: 0; }
 .bp-event-message { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Video picker: long titles must truncate, never push "Use this" off-screen */
+#musicx-video-picker .bp-event-row { align-items: center; }
+#musicx-video-picker .bp-event-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+#musicx-video-picker .bp-event-message { flex: 0 1 auto; max-width: 30%; }
+#musicx-video-picker .btn { flex-shrink: 0; }
+
 /* ── MUSIC PAGE (Audio Grabber + musicXplorer merged) ───────────────────────── */
 #music-page { padding: 20px 24px; min-height: calc(100vh - 56px); }
 
