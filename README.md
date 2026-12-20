@@ -20,7 +20,7 @@ A self-hosted personal dashboard. Bookmarks, YouTube feeds, calendar, news feeds
 - **News Feeds** - RSS 2.0 and Atom sources, per-source cards and a combined chronological timeline, auto-detection of feed URL from a site URL
 - **Calendar** - event scheduler with configurable reminders
 - **Audio Grabber** - download audio from a URL via yt-dlp (runs on a separate host, proxied through `/api/audio/*`)
-- **musicXplorer** - favorite a SomaFM now-playing track and get a YouTube embed, official site/YouTube channel/Wikipedia links (via MusicBrainz + Wikidata), and Last.fm-powered related-artist discovery
+- **musicXplorer** - favorite a SomaFM now-playing track and get a YouTube embed, official site/YouTube channel/Wikipedia links (via MusicBrainz + Wikidata), and ListenBrainz-powered related-artist discovery
 - **Wiki** - Markdown wiki (LeafWiki), iframed cross-origin through a TLS reverse proxy (`leafwiki-proxy`)
 - **Journal** - encrypted diary (DailyTxT), iframed the same way through `dailytxt-proxy`
 - **Backup Pipeline** - observability for external backup jobs; scripts POST status events to `/api/backup-events`, shown as per-stage status lights and a live event feed
@@ -84,9 +84,8 @@ helm/
 │   ├── helm-backups/       #   rolling snapshots
 │   ├── backup_events.json  #   backup-pipeline event feed
 │   ├── cert.pem / key.pem  #   TLS (generate locally; enables HTTPS)
-│   ├── *_token.txt         #   shared secrets: helm_token.txt (API auth), vault_token.txt,
-│   │                       #   audio_token.txt, backup_token.txt
-│   └── lastfm_api_key.txt  #   Last.fm API key for musicXplorer's related-artist lookup (optional)
+│   └── *_token.txt         #   shared secrets: helm_token.txt (API auth), vault_token.txt,
+│                           #   audio_token.txt, backup_token.txt
 ├── leafwiki-data/          # LeafWiki's own data dir (not committed — Wiki tab's pages)
 ├── dailytxt-data/          # DailyTxT's own data dir (not committed — Journal tab's entries)
 └── searxng-settings/, searxng-data/  # SearXNG's own config/data dirs (not committed)
@@ -228,7 +227,7 @@ The backend exposes several endpoints alongside serving the static files:
 | `/api/backup-events` | POST | Ingest one event — requires `X-Backup-Token` (see `emit_event.py`) |
 | `/api/vault/*` | GET / POST | Proxied to `vault_server.py` on the vault host (shared-token auth) |
 | `/api/audio/*` | GET / POST | Proxied to `audio_grabber_server.py` on the audio host (shared-token auth) |
-| `/api/musicxplorer/similar?artist=` | GET | Related artists via Last.fm's `artist.getsimilar` (needs `lastfm_api_key.txt`; 503 without one) |
+| `/api/musicxplorer/bandinfo?artist=` | GET | Official links (MusicBrainz + Wikidata) and related artists (ListenBrainz labs API) in one call — no API key needed |
 
 All `/api/*` routes (except `GET /api/health` and `POST /api/backup-events`) require `Authorization: Bearer <token>` when `helm_token.txt` exists in the state dir; `GET /api/backups*` also accepts the backup pipeline's `X-Backup-Token`. With no `helm_token.txt`, auth is disabled.
 

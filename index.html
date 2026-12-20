@@ -3787,8 +3787,8 @@ let dhammaOverrideVerse = null; // set by Shuffle/Quote-of-Day buttons; null = d
 // at line ~8992 — long before the mail-indicator block further down this file.
 // Leaving these `let`s down there put setDocumentTitle() into the temporal dead
 // zone at startup: the ReferenceError thrown from switchTab aborted the rest of
-// the script and every tab rendered blank. Same hazard as MUSICX_MB_LAST_CALL
-// and renderMusicXplorerPage above, which are hoisted here for the same reason.
+// the script and every tab rendered blank. Same hazard as renderMusicXplorerPage
+// above, which is hoisted here for the same reason.
 //
 // setDocumentTitle() itself is a hoisted function declaration, so it is safe to
 // call early; only these bindings had to move.
@@ -3813,8 +3813,7 @@ let MUSICX_CHECK_TEXT = '';
 let MUSICX_SELECTED_ID = null;    // id of the favorited track shown in the detail pane; null = newest
 let MUSICX_EXPLORE_ARTIST = null; // non-null while drilled into a related artist's own explorer panel
 let MUSICX_SEARCH_ARTIST = null;  // non-null while showing the free-text artist search's explorer instead of a favorited track
-const MUSICX_BAND_INFO_CACHE = {};  // artist name → {homepage, youtube, wiki} (each a url or null)
-const MUSICX_SIMILAR_CACHE = {};    // artist name → [{name, match, url}], from Last.fm via the backend
+const MUSICX_BAND_INFO_CACHE = {};  // artist name → {homepage, youtube, wiki, similar}, from the backend
 let MUSICX_EXPLORE_REQ = 0;         // bumped on every explorer render; guards a slow band-info/similar
                                      // fetch from overwriting a newer selection/drill's DOM
 // Music page's sidebar tabs (Download / Downloads / Files / Favorites) —
@@ -3833,10 +3832,6 @@ let MUSIC_ACTIVE_TAB = 'favorites'; // which page-level tab is currently shown
 // aborted the rest of this top-level script — silently breaking every
 // .onclick wiring after that point, page-wide, not just on the Music tab).
 const MUSIC_SECTION_BODY_IDS = { releases: 'music-releases-body', soulseek: 'music-soulseek-body', favorites: 'music-favorites-panel' };
-// Moved up from next to fetchMusicBrainz() further down the file, same TDZ
-// reason — see the comment left at that call site.
-let MUSICX_MB_LAST_CALL = 0;
-
 // Moved up from later in the file — applyTheme() now runs immediately after
 // load() at startup, and if the saved theme is already 'terminal' from a
 // previous session, it synchronously reaches loadTerminalBanner(), which
@@ -11638,13 +11633,20 @@ function formatAudioDuration(secs) {
 // (found via the same yt-dlp-backed /api/audio/search the Audio Grabber's own
 // search-to-pick flow uses — no separate video API needed) and shows an
 // "explorer" panel for that track's artist: official site / YouTube channel /
-// Wikipedia page resolved from MusicBrainz + Wikidata (public, CORS-enabled,
-// no key needed — same direct-fetch pattern as the iTunes artwork and Random
-// Wikipedia widgets), plus Last.fm-powered related artists proxied through
-// helm_server.py (GET /api/musicxplorer/similar) so the Last.fm API key never
-// reaches the browser. Clicking a related artist drills the explorer into
-// that artist's own links/related-artists without disturbing the favorited
-// track's own video — MUSICX_EXPLORE_ARTIST tracks that drill state.
+// Wikipedia page (from MusicBrainz + Wikidata) and related artists (from
+// ListenBrainz's free similar-artists API) — all proxied through
+// helm_server.py (GET /api/musicxplorer/bandinfo) in one request. This used
+// to be two direct-from-browser calls (MusicBrainz/Wikidata straight from
+// the page, Last.fm proxied for its API key), but MusicBrainz now blocks
+// browser-origin requests that can't set a descriptive User-Agent (a header
+// the browser itself owns), and Last.fm deprecated free access to
+// artist.getsimilar (returns a Pro-required error now). Routing everything
+// through the backend fixes both: helm_server.py sends a proper UA to
+// MusicBrainz, and ListenBrainz's labs API is free/keyless and reuses the
+// MBID the links lookup already resolved. Clicking a related artist drills
+// the explorer into that artist's own links/related-artists without
+// disturbing the favorited track's own video — MUSICX_EXPLORE_ARTIST tracks
+// that drill state.
 
 function addToMusicXplorer(artist, song, album) {
   if (!state.musicXplorer) state.musicXplorer = [];
@@ -12312,34 +12314,30 @@ function renderMusicxExplorer(favoriteArtist) {
   fetchMusicxBandInfo(artist).then(info => {
     if (reqId !== MUSICX_EXPLORE_REQ) return; // a newer selection/drill superseded this
     const linksEl = document.getElementById('musicx-links');
-    if (!linksEl) return;
+    const simEl = document.getElementById('musicx-similar');
     if (info.error) {
       // Not cached (see fetchMusicxBandInfo), so re-selecting this track/artist
       // later tries again instead of being stuck on this forever.
-      linksEl.innerHTML = `<span class="svc-error">Could not look up links right now (${escHtml(info.errorMessage || 'unknown error')}) — select this track again in a moment to retry.</span>`;
+      if (linksEl) linksEl.innerHTML = `<span class="svc-error">Could not look up links right now (${escHtml(info.errorMessage || 'unknown error')}) — select this track again in a moment to retry.</span>`;
+      if (simEl) simEl.innerHTML = `<span class="svc-error">${escHtml(info.errorMessage || 'unknown error')}</span>`;
       return;
     }
-    const links = [];
-    if (info.homepage) links.push(`<a class="btn" href="${escHtml(info.homepage)}" target="_blank" rel="noopener">🌐 Official site</a>`);
-    if (info.youtube) links.push(`<a class="btn" href="${escHtml(info.youtube)}" target="_blank" rel="noopener">▶ YouTube channel</a>`);
-    if (info.wiki) links.push(`<a class="btn" href="${escHtml(info.wiki)}" target="_blank" rel="noopener">📖 Wikipedia</a>`);
-    linksEl.innerHTML = links.length ? links.join('') : '<span class="svc-loading">No official links found.</span>';
-  });
-
-  fetchMusicxSimilar(artist).then(list => {
-    if (reqId !== MUSICX_EXPLORE_REQ) return;
-    const simEl = document.getElementById('musicx-similar');
-    if (!simEl) return;
-    simEl.innerHTML = list.length
-      ? list.map(a => `<span class="musicx-similar-chip" data-musicx-drill="${escHtml(a.name)}">${escHtml(a.name)}</span>`).join('')
-      : '<span class="svc-loading">No related artists found.</span>';
-    simEl.querySelectorAll('[data-musicx-drill]').forEach(chip => {
-      chip.onclick = () => { MUSICX_EXPLORE_ARTIST = chip.dataset.musicxDrill; renderMusicxExplorer(favoriteArtist); };
-    });
-  }).catch(e => {
-    if (reqId !== MUSICX_EXPLORE_REQ) return;
-    const simEl = document.getElementById('musicx-similar');
-    if (simEl) simEl.innerHTML = `<span class="svc-error">${escHtml(e.message)}</span>`;
+    if (linksEl) {
+      const links = [];
+      if (info.homepage) links.push(`<a class="btn" href="${escHtml(info.homepage)}" target="_blank" rel="noopener">🌐 Official site</a>`);
+      if (info.youtube) links.push(`<a class="btn" href="${escHtml(info.youtube)}" target="_blank" rel="noopener">▶ YouTube channel</a>`);
+      if (info.wiki) links.push(`<a class="btn" href="${escHtml(info.wiki)}" target="_blank" rel="noopener">📖 Wikipedia</a>`);
+      linksEl.innerHTML = links.length ? links.join('') : '<span class="svc-loading">No official links found.</span>';
+    }
+    if (simEl) {
+      const list = info.similar || [];
+      simEl.innerHTML = list.length
+        ? list.map(a => `<span class="musicx-similar-chip" data-musicx-drill="${escHtml(a.name)}">${escHtml(a.name)}</span>`).join('')
+        : '<span class="svc-loading">No related artists found.</span>';
+      simEl.querySelectorAll('[data-musicx-drill]').forEach(chip => {
+        chip.onclick = () => { MUSICX_EXPLORE_ARTIST = chip.dataset.musicxDrill; renderMusicxExplorer(favoriteArtist); };
+      });
+    }
   });
 }
 
@@ -12373,105 +12371,35 @@ function openMusicxAddByArtist(artist) {
   }).catch(e => { el.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; });
 }
 
-async function fetchMusicxSimilar(artist) {
-  if (artist in MUSICX_SIMILAR_CACHE) return MUSICX_SIMILAR_CACHE[artist];
-  const hasBackend = await checkLocalBackend();
-  if (!hasBackend) throw new Error('Local backend not reachable');
-  const resp = await fetch('/api/musicxplorer/similar?artist=' + encodeURIComponent(artist), { signal: AbortSignal.timeout(15000) });
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
-  MUSICX_SIMILAR_CACHE[artist] = data.similar || [];
-  return MUSICX_SIMILAR_CACHE[artist];
-}
-
-// MusicBrainz enforces roughly 1 request/second per IP and returns 503 once
-// exceeded (confirmed in practice: clicking through favorited tracks a few
-// seconds apart reliably 503'd the 2nd+ lookup). Each band-info lookup makes
-// 2-3 sequential calls to it, so there's no slack left for a second lookup
-// soon after. fetchMusicBrainz() below serializes every MusicBrainz call
-// from this page through one gate that enforces that minimum spacing, and
-// retries once (honoring Retry-After if sent) instead of surfacing the 503
-// straight to the user.
-// MUSICX_MB_LAST_CALL moved up to the early declarations block (TDZ —
-// switchTab() can reach this synchronously via the startup hash check: tab
-// 'music' with an existing favorited track selected renders straight into
-// renderMusicxExplorer() → fetchMusicxBandInfo() → this function, all
-// before any await, so this must already be initialized by then).
-async function fetchMusicBrainz(url, attempt = 0) {
-  const minGapMs = 1100;
-  const wait = MUSICX_MB_LAST_CALL + minGapMs - Date.now();
-  if (wait > 0) await new Promise(r => setTimeout(r, wait));
-  MUSICX_MB_LAST_CALL = Date.now();
-  const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
-  if (resp.status === 503 && attempt < 2) {
-    const retryAfter = Number(resp.headers.get('Retry-After'));
-    const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000 * (attempt + 1);
-    await new Promise(r => setTimeout(r, delay));
-    return fetchMusicBrainz(url, attempt + 1);
-  }
-  return resp;
-}
-
-// MusicBrainz + Wikidata are public, CORS-enabled JSON APIs — called directly
-// from the browser with no backend involved, same as the iTunes artwork
-// lookup and Random Wikipedia widget elsewhere in this file. MusicBrainz's
-// usage etiquette asks for a descriptive User-Agent, which a browser fetch
-// can't set (the browser owns that header) — no workaround short of proxying
-// through the backend.
+// MusicBrainz + ListenBrainz lookups now happen server-side (helm_server.py
+// GET /api/musicxplorer/bandinfo) — MusicBrainz blocks browser-origin
+// requests that can't set a descriptive User-Agent (a header the browser
+// itself owns), and ListenBrainz's labs API sends no CORS headers anyway.
+// The backend does its own MusicBrainz rate-limit pacing, so this call
+// just needs the usual local-backend availability check.
 async function fetchMusicxBandInfo(artist) {
   if (artist in MUSICX_BAND_INFO_CACHE) return MUSICX_BAND_INFO_CACHE[artist];
-  const info = { homepage: null, youtube: null, wiki: null };
   try {
-    const searchResp = await fetchMusicBrainz(
-      `https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(artist)}&fmt=json&limit=1`
-    );
-    if (!searchResp.ok) throw new Error('MusicBrainz search HTTP ' + searchResp.status);
-    const searchData = await searchResp.json();
-    const mbid = searchData.artists && searchData.artists[0] && searchData.artists[0].id;
-    if (mbid) {
-      const relResp = await fetchMusicBrainz(
-        `https://musicbrainz.org/ws/2/artist/${mbid}?inc=url-rels&fmt=json`
-      );
-      if (!relResp.ok) throw new Error('MusicBrainz lookup HTTP ' + relResp.status);
-      const relData = await relResp.json();
-      let wikidataQid = null;
-      (relData.relations || []).forEach(rel => {
-        const url = rel.url && rel.url.resource;
-        if (!url) return;
-        if (rel.type === 'official homepage' && !info.homepage) info.homepage = url;
-        else if (rel.type === 'youtube' && !info.youtube) info.youtube = url;
-        else if (rel.type === 'wikidata' && !wikidataQid) wikidataQid = url.split('/').pop();
-      });
-      if (wikidataQid) {
-        try {
-          const wdResp = await fetch(
-            `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${wikidataQid}&props=sitelinks&sitefilter=enwiki&format=json&origin=*`,
-            { signal: AbortSignal.timeout(10000) }
-          );
-          const wdData = await wdResp.json();
-          const title = wdData.entities?.[wikidataQid]?.sitelinks?.enwiki?.title;
-          if (title) info.wiki = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
-        } catch (e) { /* wiki link is best-effort — a Wikidata hiccup shouldn't drop the homepage/YouTube links already found */ }
-      }
-    }
-    // Only cache a lookup that actually completed (found links, or genuinely
-    // has none) -- NOT a network/HTTP failure. MusicBrainz enforces ~1
-    // request/second per IP and this makes 2 sequential calls per artist
-    // with no backoff, so clicking through favorited tracks a few seconds
-    // apart throttles the 2nd+ lookup (mirrors the already-correct
-    // fetchMusicxSimilar just below, which only caches on resp.ok). Caching
-    // a throttled failure as "no links" would strand that artist on a false
-    // negative for the rest of the page session — the only way out used to
-    // be a full reload, which re-selects track[0] and re-triggers the same
-    // problem for every other track.
+    const hasBackend = await checkLocalBackend();
+    if (!hasBackend) throw new Error('Local backend not reachable');
+    const resp = await fetch('/api/musicxplorer/bandinfo?artist=' + encodeURIComponent(artist), { signal: AbortSignal.timeout(20000) });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    const info = { homepage: data.homepage || null, youtube: data.youtube || null, wiki: data.wiki || null, similar: data.similar || [] };
+    // Only cache a lookup that actually completed (found links, or
+    // genuinely has none) -- NOT a network/HTTP failure. Caching a
+    // throttled/failed lookup as "no links" would strand that artist on a
+    // false negative for the rest of the page session — the only way out
+    // used to be a full reload, which re-selects track[0] and re-triggers
+    // the same problem for every other track.
     MUSICX_BAND_INFO_CACHE[artist] = info;
     return info;
   } catch (e) {
     // Surfaced in the UI (see renderMusicxExplorer) rather than swallowed,
-    // so a real failure reason (HTTP status, CORS/network block, timeout)
-    // is visible without needing devtools open.
+    // so a real failure reason (HTTP status, network block, timeout) is
+    // visible without needing devtools open.
     console.error('musicXplorer band-info lookup failed for', artist, e);
-    return { ...info, error: true, errorMessage: e.message };
+    return { homepage: null, youtube: null, wiki: null, similar: [], error: true, errorMessage: e.message };
   }
 }
 

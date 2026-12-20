@@ -34,8 +34,8 @@ natively on a separate host:
 >
 > This is unrelated to the newer **musicXplorer** tab, which isn't a player at
 > all — it's a browser for tracks favorited off the SomaFM widget (YouTube
-> embed + official site/Wikipedia links + Last.fm related artists). See the
-> `lastfm_api_key.txt` step below to enable its related-artist lookup.
+> embed + official site/Wikipedia links + ListenBrainz related artists). Both
+> lookups are keyless and need no setup beyond the container itself.
 
 ## Tailscale-only deployment pattern
 
@@ -135,15 +135,6 @@ variables — no hardcoding. Adapt this setup to any host.
    # API access token, gating every /api/* route (recommended for any
    # deployment reachable beyond 127.0.0.1 — see the Public/LAN section below):
    openssl rand -hex 32 > data/helm_token.txt
-
-   # Last.fm API key for musicXplorer's related-artist lookup (optional —
-   # without it, that one panel shows a "not configured" message and
-   # everything else on the tab still works). Get a free key at
-   # https://www.last.fm/api/account/create — the "shared secret" it also
-   # gives you is only for signed/session calls (scrobbling, user auth);
-   # this feature only calls the public artist.getsimilar method, so just
-   # the API key is needed, not the secret:
-   echo "YOUR_LASTFM_API_KEY" > data/lastfm_api_key.txt
 
    # Self-signed TLS cert for HTTPS on :8443 (optional):
    openssl req -x509 -newkey rsa:2048 -nodes \

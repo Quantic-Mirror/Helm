@@ -244,66 +244,112 @@ def proxy_to_audio(method, path_and_query, body_bytes=None):
     return 502, msg.encode("utf-8"), {"Content-Type": "application/json"}
 
 
-# ── MUSIC EXPLORER (Last.fm similar-artist proxy) ───────────────────────────
-# musicXplorer's "related artists" needs Last.fm's artist.getsimilar, which is
-# the only piece of this feature that needs an API key -- the YouTube embed
-# search reuses the existing /api/audio/* -> audio_grabber_server.py yt-dlp
-# proxy, and the official-site/YouTube-channel/wiki links are resolved
-# straight from the browser against MusicBrainz + Wikidata, both public
-# CORS-enabled JSON APIs (same pattern as the iTunes artwork lookup and the
-# Random Wikipedia widget already do). The Last.fm key can't follow that
-# direct-fetch pattern since it's a secret, so it stays server-side here and
-# is attached to the request -- same shared-secret-file model as
-# vault_token.txt/audio_token.txt, just consumed by this process instead of
-# forwarded to another one.
-LASTFM_API_KEY_FILE = os.path.join(STATE_DIR, "lastfm_api_key.txt")
-LASTFM_API_URL = "http://ws.audioscrobbler.com/2.0/"
+# ── MUSIC EXPLORER (MusicBrainz band-info + ListenBrainz related artists) ──
+# musicXplorer's "artist info" (official site/YouTube/Wikipedia links) and
+# "related artists" both used to be called straight from the browser against
+# MusicBrainz/Wikidata (CORS-enabled, no key needed) and Last.fm (proxied
+# here for its API key) respectively. Two problems killed that:
+#  1. MusicBrainz tightened anti-bot enforcement -- a browser fetch can't set
+#     a descriptive User-Agent (the browser owns that header), and generic
+#     UAs now get 403 ua-blocked or 503'd hard. Confirmed live: a request
+#     with no identifying UA got 403; one with a plain browser-style UA got
+#     503 "currently busy" on consecutive 1.5s-spaced calls.
+#  2. Last.fm deprecated free access to artist.getsimilar -- it now answers
+#     every call with HTTP 403 and body {"error":33,"message":"Pro Required
+#     - The owner of this API key must have an active Pro subscription..."}.
+#     The frontend's error handling did `data.error || ('HTTP '+status)`,
+#     and since data.error is that numeric code (33), the UI rendered the
+#     bare number "33" as if it were an artist name/message -- that's the
+#     origin of the "every artist says 33" bug.
+# Fix: do both lookups server-side in one shot. MusicBrainz calls go through
+# the already-existing paced _mb_get() (shared rate gate below). Related
+# artists now come from ListenBrainz's labs API (labs.api.listenbrainz.org),
+# which is free, keyless, and takes the same MBID the links lookup already
+# resolved -- no second artist-search round trip needed. ListenBrainz's API
+# doesn't send CORS headers, so this also has to be server-side regardless.
+LISTENBRAINZ_SIMILAR_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
+LISTENBRAINZ_ALGORITHM = ("session_based_days_7500_session_300_contribution_5_"
+                           "threshold_10_limit_100_filter_True_skip_30")
 
 
-def _lastfm_api_key():
-    if os.path.exists(LASTFM_API_KEY_FILE):
-        with open(LASTFM_API_KEY_FILE) as f:
-            return f.read().strip()
-    return None
+# Wikidata's API (unlike MusicBrainz) explicitly rejects browser-spoofing
+# UAs on api.php with "we suspect this request is automated" (HTTP 429) --
+# it wants a real bot identifier per https://meta.wikimedia.org/wiki/User-Agent_policy.
+# Confirmed live: the shared browser-style USER_AGENT below gets 429'd here
+# every time, even though that same string works fine against MusicBrainz.
+WIKIMEDIA_BOT_UA = "HelmDashboard/1.0 (self-hosted music dashboard; no public contact)"
 
 
-def get_lastfm_similar(artist):
-    """Returns (status_code, json_bytes) for GET /api/musicxplorer/similar."""
-    api_key = _lastfm_api_key()
-    if not api_key:
-        return 503, json.dumps({
-            "error": "musicXplorer related-artists not configured (no lastfm_api_key.txt in STATE_DIR)"
-        }).encode("utf-8")
-    params = urlencode({
-        "method": "artist.getsimilar",
-        "artist": artist,
-        "api_key": api_key,
-        "format": "json",
-        "limit": 12,
-        "autocorrect": 1,
-    })
+def _wikidata_enwiki_title(qid):
+    """English Wikipedia page title for a Wikidata QID, or None."""
     try:
-        req = urllib.request.Request(LASTFM_API_URL + "?" + params, headers={"User-Agent": USER_AGENT})
+        url = ("https://www.wikidata.org/w/api.php?action=wbgetentities&ids=" +
+               quote(qid) + "&props=sitelinks&sitefilter=enwiki&format=json")
+        req = urllib.request.Request(url, headers={"User-Agent": WIKIMEDIA_BOT_UA})
         with urllib.request.urlopen(req, timeout=8) as resp:
-            raw = resp.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()
-    except urllib.error.URLError as e:
-        return 502, json.dumps({"error": f"Could not reach Last.fm: {e.reason}"}).encode("utf-8")
-    try:
-        data = json.loads(raw)
+            data = json.loads(resp.read().decode("utf-8"))
+        return data.get("entities", {}).get(qid, {}).get("sitelinks", {}).get("enwiki", {}).get("title")
     except Exception:
-        return 502, json.dumps({"error": "Last.fm returned invalid JSON"}).encode("utf-8")
-    if "error" in data:
-        # Last.fm's own error payload, e.g. artist not found -- pass its
-        # message through rather than a generic failure.
-        return 502, json.dumps({"error": data.get("message", "Last.fm error")}).encode("utf-8")
-    artists = (data.get("similarartists") or {}).get("artist") or []
-    similar = [
-        {"name": a.get("name", ""), "match": float(a.get("match", 0) or 0), "url": a.get("url", "")}
-        for a in artists if a.get("name")
-    ]
-    return 200, json.dumps({"similar": similar}).encode("utf-8")
+        return None
+
+
+def get_musicx_bandinfo(artist):
+    """Returns (status_code, json_bytes) for GET /api/musicxplorer/bandinfo.
+    One MusicBrainz search resolves the MBID, then official links (MusicBrainz
+    url-rels + Wikidata) and related artists (ListenBrainz) both reuse it."""
+    artist = (artist or "").strip()
+    empty = {"homepage": None, "youtube": None, "wiki": None, "similar": []}
+    if not artist:
+        return 200, json.dumps(empty).encode("utf-8")
+
+    search = _mb_get("artist/", {"query": artist, "fmt": "json", "limit": 1})
+    if search is None:
+        return 502, json.dumps({"error": "Could not reach MusicBrainz"}).encode("utf-8")
+    artists = search.get("artists") or []
+    mbid = artists[0].get("id") if artists else None
+    if not mbid:
+        return 200, json.dumps(empty).encode("utf-8")
+
+    info = dict(empty)
+    rel = _mb_get("artist/" + mbid, {"fmt": "json", "inc": "url-rels"})
+    wikidata_qid = None
+    if rel:
+        for r in rel.get("relations") or []:
+            url = (r.get("url") or {}).get("resource")
+            if not url:
+                continue
+            rtype = r.get("type")
+            if rtype == "official homepage" and not info["homepage"]:
+                info["homepage"] = url
+            elif rtype == "youtube" and not info["youtube"]:
+                info["youtube"] = url
+            elif rtype == "wikidata" and not wikidata_qid:
+                wikidata_qid = url.rstrip("/").rsplit("/", 1)[-1]
+    if wikidata_qid:
+        title = _wikidata_enwiki_title(wikidata_qid)
+        if title:
+            info["wiki"] = "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"))
+
+    try:
+        lb_url = (LISTENBRAINZ_SIMILAR_URL + "?algorithm=" + LISTENBRAINZ_ALGORITHM +
+                  "&artist_mbids=" + mbid)
+        req = urllib.request.Request(lb_url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            lb_data = json.loads(resp.read().decode("utf-8"))
+        seen = set()
+        similar = []
+        for a in lb_data or []:
+            name = a.get("name")
+            amid = a.get("artist_mbid")
+            if not name or amid == mbid or name in seen:
+                continue
+            seen.add(name)
+            similar.append({"name": name, "mbid": amid})
+        info["similar"] = similar[:12]
+    except Exception:
+        pass  # related artists are best-effort -- links above still matter
+
+    return 200, json.dumps(info).encode("utf-8")
 
 
 # ── MusicBrainz release radar (Music tab → Releases) ──────────────────────────
@@ -356,12 +402,27 @@ RELEASE_MIN_SCORE = 10
 RELEASE_LINK_TYPES = ["youtube", "bandcamp", "official homepage", "soundcloud", "discogs"]
 
 
+# Serializes every outbound MusicBrainz call from this process behind a
+# shared minimum gap. MusicBrainz enforces ~1 request/second per source IP;
+# without this, the background release-radar refresh and a foreground
+# bandinfo lookup (triggered by a user clicking a favorited track) could
+# land concurrently and trip the limiter for both.
+_MB_RATE_LOCK = threading.Lock()
+_MB_LAST_CALL = [0.0]
+_MB_MIN_GAP = 1.1
+
+
 def _mb_get(path, params, timeout=20):
     """One paced MusicBrainz call. Returns parsed JSON, or None on any failure."""
     url = MB_BASE + path + "?" + urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
                                                "Accept": "application/json"})
     for attempt in range(3):
+        with _MB_RATE_LOCK:
+            wait = _MB_LAST_CALL[0] + _MB_MIN_GAP - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _MB_LAST_CALL[0] = time.time()
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -1764,13 +1825,13 @@ class HelmHandler(SimpleHTTPRequestHandler):
             self.wfile.write(data)
             return
 
-        if parsed.path == "/api/musicxplorer/similar":
+        if parsed.path == "/api/musicxplorer/bandinfo":
             qs = parse_qs(parsed.query)
             artist = (qs.get("artist", [""])[0] or "").strip()
             if not artist:
                 self.send_json(400, {"error": "Missing artist parameter"})
                 return
-            status, data = get_lastfm_similar(artist)
+            status, data = get_musicx_bandinfo(artist)
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
