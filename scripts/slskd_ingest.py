@@ -42,6 +42,7 @@ BEETS_DB = os.path.expanduser(os.environ.get(
 LOCK = os.path.expanduser(os.environ.get(
     "SLSKD_INGEST_LOCK", "~/.cache/helm/slskd_ingest.lock"))
 NOTIFY = os.path.join(HERE, "notify.py")
+RUNTIME_CONFIG = os.path.expanduser("~/.cache/helm/beets-inbox.runtime.yaml")
 AUDIO = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma", ".alac"}
 
 # Runs on the VPS (it holds the slskd API key). Prints how many transfers are
@@ -62,6 +63,35 @@ try:
 except Exception as e:
     print(-1)
 """
+
+
+def acoustid_key():
+    """ACOUSTID_APIKEY from the environment or the repo's gitignored .env."""
+    key = os.environ.get("ACOUSTID_APIKEY", "").strip()
+    env = os.path.join(HERE, "..", ".env")
+    if not key and os.path.exists(env):
+        for line in open(env):
+            if line.startswith("ACOUSTID_APIKEY="):
+                key = line.split("=", 1)[1].strip().strip("\"'")
+    return key
+
+
+def beets_config():
+    """Path of the beets config to use. The committed config plus the AcoustID
+    key (if any) goes into a 0600 copy outside the repo, so the key never
+    lands in git. Without a key, chroma is dropped rather than left failing."""
+    text = open(BEETS_CONFIG).read()
+    key = acoustid_key()
+    if key:
+        text += f"\nacoustid:\n  apikey: {key}\n"
+    else:
+        text = text.replace("plugins: [musicbrainz, chroma, lyrics]",
+                            "plugins: [musicbrainz, lyrics]")
+    os.makedirs(os.path.dirname(RUNTIME_CONFIG), exist_ok=True)
+    fd = os.open(RUNTIME_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    return RUNTIME_CONFIG
 
 
 def log(msg):
@@ -147,12 +177,13 @@ def import_albums(dry_run=False):
     """Run beets on each album folder. Returns (imported, left_for_review)."""
     imported, review = [], []
     os.makedirs(os.path.dirname(BEETS_DB), exist_ok=True)
+    config = beets_config()
     for path in album_dirs(INBOX):
         name = os.path.basename(path)
         if dry_run:
             review.append(name)
             continue
-        cmd = ["beet", "-c", BEETS_CONFIG, "-l", BEETS_DB, "-d", LIBRARY,
+        cmd = ["beet", "-c", config, "-l", BEETS_DB, "-d", LIBRARY,
                "import", path]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         # beets exits 0 whether it imported or skipped, so judge by what is left

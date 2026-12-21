@@ -8,7 +8,13 @@
 # In beets 2.x the MusicBrainz lookup is a plugin, not built in. Leaving this
 # empty makes every import report "Evaluating 0 candidates" and skip -- there
 # is no metadata source to match against.
-plugins: [musicbrainz, lyrics]
+plugins: [musicbrainz, chroma, lyrics]
+
+# The AcoustID key is NOT in this file: slskd_ingest.py reads ACOUSTID_APIKEY
+# from .env and appends an `acoustid:` section to a private runtime copy.
+
+chroma:
+  auto: yes          # fingerprint files on import so AcoustID can help match
 
 lyrics:
   auto: yes
