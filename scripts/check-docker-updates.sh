@@ -118,11 +118,18 @@ except Exception:
 PYEOF
 }
 
-# The manifest digest this local image was pulled from, which IS comparable to
-# what hub.docker.com reports. Empty for locally-built images (no RepoDigests).
+# The manifest digest(s) this local image was pulled from, which ARE comparable
+# to what hub.docker.com reports. Empty for locally-built images (no RepoDigests).
+#
+# An image can carry MORE THAN ONE RepoDigest -- e.g. after an upstream
+# manifest-list rebuild, Docker keeps the old digest alongside the new one
+# until the image is re-pulled or pruned. Returning only the first line (the
+# old grep -m1 behaviour) picks an arbitrary, possibly stale entry and causes
+# a permanent false "update available" even when the image is current. Return
+# ALL digests so the caller can check whether the remote digest is among them.
 local_manifest_digest() {
     docker image inspect "$1" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null \
-        | grep -m1 '@' | sed 's/.*@//'
+        | grep '@' | sed 's/.*@//'
 }
 
 remote_digest() {
@@ -224,7 +231,10 @@ while IFS='|' read -r name ref cid; do
         continue
     fi
 
-    if [[ "$local_digest" != "$remote" ]]; then
+    # local_digest may hold more than one line (see local_manifest_digest).
+    # Current iff the remote digest appears anywhere in that list -- do not
+    # require it to be the first/only line.
+    if ! grep -qxF "$remote" <<< "$local_digest"; then
         updates+=("$name"$'\t'"$ref")
         # Compose project dir the container was created from, so the mail can
         # say where to run the update. Containers outside ~/helm (stalwart,

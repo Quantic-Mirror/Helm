@@ -36,3 +36,6 @@ HYPERION-RESTORE.md
 # (see the code_audit.py "commits touching 3+ unrelated paths" check, which
 # exists specifically to catch this class of mistake).
 client-fixes/
+freshrss-data/
+freshrss-extensions/
+lyftr-data/
