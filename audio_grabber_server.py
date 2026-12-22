@@ -227,6 +227,7 @@ def get_video_info(video_id):
 
 sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
 import library_search
+import discovery
 
 
 # ── SOMAFM RADIO PLAYER CONTROL ──────────────────────────────────────────────
@@ -355,6 +356,10 @@ class AudioHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"results": results})
             return
 
+        if parsed.path == "/api/audio/discovery":
+            self.send_json(200, discovery.get())
+            return
+
         if parsed.path == "/api/audio/library":
             query = (parse_qs(parsed.query).get("q", [""])[0]).strip()[:200]
             if not query:
@@ -389,6 +394,10 @@ class AudioHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
 
+
+        if parsed.path == "/api/audio/discovery/refresh":
+            self.send_json(200, {"started": discovery.start_refresh()})
+            return
 
         if parsed.path == "/api/audio/radio/control":
             length = int(self.headers.get("Content-Length", 0))

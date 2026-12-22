@@ -3338,6 +3338,7 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
   
   <div class="music-tabs">
     <button class="music-tab-btn" data-music-section="releases">Releases</button>
+    <button class="music-tab-btn" data-music-section="discover">Discover</button>
     <button class="music-tab-btn" data-music-section="soulseek">Soulseek</button>
     <button class="music-tab-btn" data-music-section="favorites">Favorites</button>
   </div>
@@ -3349,6 +3350,16 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
   <div class="music-tab-panel" id="music-releases-body">
     <div id="releases-status" class="svc-loading">Loading recent releases…</div>
     <div id="releases-list"></div>
+  </div>
+
+  <!-- DISCOVER: artists you don't own, ranked by how many of your library's
+       artists point at them (ListenBrainz similar-artists). -->
+  <div class="music-tab-panel" id="music-discover-body">
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
+      <button id="btn-discover-refresh" class="btn">Rebuild from library</button>
+      <span id="discover-status" class="svc-loading"></span>
+    </div>
+    <div id="discover-list"></div>
   </div>
 
   <!-- SOULSEEK: queue a search via mail, then pick from the ranked results -->
@@ -3797,7 +3808,7 @@ let MUSIC_ACTIVE_TAB = 'favorites'; // which page-level tab is currently shown
 // later const there threw "Cannot access before initialization", which
 // aborted the rest of this top-level script — silently breaking every
 // .onclick wiring after that point, page-wide, not just on the Music tab).
-const MUSIC_SECTION_BODY_IDS = { releases: 'music-releases-body', soulseek: 'music-soulseek-body', favorites: 'music-favorites-panel' };
+const MUSIC_SECTION_BODY_IDS = { releases: 'music-releases-body', discover: 'music-discover-body', soulseek: 'music-soulseek-body', favorites: 'music-favorites-panel' };
 // Moved up from later in the file — applyTheme() now runs immediately after
 // load() at startup, and if the saved theme is already 'terminal' from a
 // previous session, it synchronously reaches loadTerminalBanner(), which
@@ -9522,6 +9533,7 @@ document.querySelectorAll('.music-tab-btn').forEach(btn => {
     // the one Music section with nothing to do otherwise, and a cold
     // /api/releases can take ~80s the very first time (see helm_server.py).
     if (MUSIC_ACTIVE_TAB === 'releases') fetchReleases();
+    if (MUSIC_ACTIVE_TAB === 'discover') loadDiscovery();
   };
 });
 
@@ -9597,6 +9609,50 @@ async function searchLibrary(q) {
     if (req === LIBRARY_REQ) el.innerHTML = `<div class="svc-error">Library search failed: ${escHtml(e.message)}</div>`;
   }
 }
+
+
+// Discovery list: similar artists you don't own, seeded from the whole library.
+let DISCOVER_TIMER = null;
+async function loadDiscovery() {
+  clearTimeout(DISCOVER_TIMER);
+  const st = document.getElementById('discover-status');
+  const list = document.getElementById('discover-list');
+  try {
+    const d = await slskdApi('/api/audio/discovery');
+    const s = d.status, r = d.result;
+    if (s.running) {
+      st.className = 'svc-loading';
+      st.textContent = `${s.stage}${s.total ? ` (${s.done}/${s.total})` : ''}…`;
+      DISCOVER_TIMER = setTimeout(loadDiscovery, 4000);
+    } else if (s.error) {
+      st.className = 'svc-error'; st.textContent = s.error;
+    } else {
+      st.className = 'svc-loading';
+      st.textContent = r ? `Built ${new Date(r.built * 1000).toLocaleDateString()} from ${r.seeds} of ${r.library_artists} library artists` : 'Not built yet.';
+    }
+    if (!r) { list.innerHTML = ''; return; }
+    list.innerHTML = '<div class="bp-events-list">' + r.artists.map(a => `
+      <div class="bp-event-row">
+        <span class="bp-event-name"><a href="https://musicbrainz.org/artist/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.name)}</a></span>
+        <span class="bp-event-message">like ${a.because.map(escHtml).join(', ')}</span>
+        <button class="btn discover-search" data-name="${escHtml(a.name)}">Soulseek</button>
+      </div>`).join('') + '</div>';
+  } catch (e) {
+    st.className = 'svc-error'; st.textContent = 'Discovery failed: ' + e.message;
+  }
+}
+document.getElementById('btn-discover-refresh').onclick = async () => {
+  await slskdApi('/api/audio/discovery/refresh', { method: 'POST', body: '{}' });
+  loadDiscovery();
+};
+document.getElementById('discover-list').addEventListener('click', e => {
+  const b = e.target.closest('.discover-search');
+  if (!b) return;
+  MUSIC_ACTIVE_TAB = 'soulseek';
+  updateMusicSectionChrome();
+  document.getElementById('slskd-search-input').value = b.dataset.name;
+  document.getElementById('btn-slskd-search').click();
+});
 
 document.getElementById('slskd-search-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') document.getElementById('btn-slskd-search').onclick();
