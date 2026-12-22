@@ -1750,9 +1750,7 @@ class HelmHandler(SimpleHTTPRequestHandler):
         elif parsed.path.startswith("/api/") and not self._require_auth():
             return
 
-        if parsed.path == "/api/search/others":
-            # Unified music search: the non-Soulseek sources (Internet Archive,
-            # YouTube). The Soulseek tab runs its own live slskd search alongside.
+        if parsed.path == "/api/search/library":
             q = (parse_qs(parsed.query).get("q", [""])[0]).strip()[:200]
             if not q:
                 self.send_json(400, {"error": "Missing q parameter"})
@@ -1762,8 +1760,13 @@ class HelmHandler(SimpleHTTPRequestHandler):
             if scripts_dir not in sys.path:
                 sys.path.insert(0, scripts_dir)
             import unified_search
-            self.send_json(200, unified_search.search_others(
-                q, lambda pq: proxy_to_audio("GET", pq)))
+            try:
+                albums = unified_search.search_library(
+                    q, lambda pq: proxy_to_audio("GET", pq))
+            except Exception as e:  # noqa: BLE001 - audio backend may be down
+                self.send_json(200, {"albums": [], "error": str(e)[:200]})
+                return
+            self.send_json(200, {"albums": albums})
             return
 
         if parsed.path == "/api/slskd/staging":

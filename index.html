@@ -3420,8 +3420,8 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
     </div>
     <p class="slskd-hint">Results appear here as the search finishes. Click “Download this source” to fetch one; finished files land in the music Inbox.</p>
     <div id="slskd-search-status" class="svc-loading" style="display:none;"></div>
+    <div id="slskd-library"></div>
     <div id="slskd-results" style="display:none;"></div>
-    <div id="slskd-others"></div>
     <div class="slskd-staged-head">Downloads</div>
     <div id="slskd-staged"></div>
   </div>
@@ -9730,7 +9730,7 @@ document.getElementById('btn-slskd-search').onclick = async () => {
   resultsEl.innerHTML = '';
   delete resultsEl.dataset.searchId;
   setSlskdStatus('Searching Soulseek… this usually takes 30–90 seconds.', 'svc-loading');
-  searchOtherSources(q);
+  searchLibrary(q);
   try {
     const data = await slskdApi('/api/slskd/search', { method: 'POST', body: JSON.stringify({ query: q }) });
     SLSKD_SEARCH_ID = data.searchId;
@@ -9740,61 +9740,31 @@ document.getElementById('btn-slskd-search').onclick = async () => {
   }
 };
 
-// Unified search: the same query also goes to Internet Archive and YouTube.
-// They answer in a few seconds, well before Soulseek, and each fails on its own.
-const OTHER_SOURCE_LABELS = { library: 'In your library', archive: 'Internet Archive', youtube: 'YouTube' };
-let OTHERS_REQ = 0;
+// The same query also searches your own library (MPD on hyperion), so you see
+// what you already have above the Soulseek results.
+let LIBRARY_REQ = 0;
 
-function otherRowHtml(src, r) {
-  if (src === 'library') {
-    const head = `${r.artist} — ${r.album}${r.date ? ' (' + r.date + ')' : ''}`;
-    return `<div class="bp-event-row" title="${escHtml(r.tracks.map(t => t.title).join('\n'))}">
-      <span class="bp-event-name">${escHtml(head)}</span>
-      <span class="bp-event-message">${r.tracks.length} track${r.tracks.length === 1 ? '' : 's'}</span></div>`;
-  }
-  const meta = [r.creator, r.year, r.duration ? formatAudioDuration(r.duration) : ''].filter(Boolean).join(' · ');
-  return `<div class="bp-event-row">
-    <a class="bp-event-name" href="${escHtml(r.url)}" target="_blank" rel="noopener noreferrer" title="${escHtml(r.title)}">${escHtml(r.title)}</a>
-    <span class="bp-event-message">${escHtml(meta)}</span>
-    <button class="btn" data-inbox-source="${src}" data-inbox-id="${escHtml(r.id)}">Send to Inbox</button></div>`;
-}
-
-async function searchOtherSources(q) {
-  const el = document.getElementById('slskd-others');
-  const req = ++OTHERS_REQ;
-  el.innerHTML = '<div class="svc-loading">Searching your library, Internet Archive and YouTube…</div>';
+async function searchLibrary(q) {
+  const el = document.getElementById('slskd-library');
+  const req = ++LIBRARY_REQ;
+  el.innerHTML = '<div class="svc-loading">Searching your library…</div>';
   try {
-    const data = await slskdApi('/api/search/others?q=' + encodeURIComponent(q));
-    if (req !== OTHERS_REQ) return;  // a newer search replaced this one
-    el.innerHTML = Object.keys(OTHER_SOURCE_LABELS).map(src => {
-      const rows = (data.results || {})[src] || [];
-      const err = (data.errors || {})[src];
-      const body = err ? `<div class="svc-error">${escHtml(err)}</div>`
-        : rows.length ? rows.map(r => otherRowHtml(src, r)).join('')
-        : '<div class="svc-loading">No results.</div>';
-      return `<div class="slskd-staged-head">${OTHER_SOURCE_LABELS[src]}</div><div class="bp-events-list">${body}</div>`;
-    }).join('');
+    const data = await slskdApi('/api/search/library?q=' + encodeURIComponent(q));
+    if (req !== LIBRARY_REQ) return;  // a newer search replaced this one
+    const albums = data.albums || [];
+    const body = data.error ? `<div class="svc-error">${escHtml(data.error)}</div>`
+      : albums.length ? albums.map(r => {
+          const head = `${r.artist} — ${r.album}${r.date ? ' (' + r.date + ')' : ''}`;
+          return `<div class="bp-event-row" title="${escHtml(r.tracks.map(t => t.title).join('\n'))}">
+            <span class="bp-event-name">${escHtml(head)}</span>
+            <span class="bp-event-message">${r.tracks.length} track${r.tracks.length === 1 ? '' : 's'}</span></div>`;
+        }).join('')
+      : '<div class="svc-loading">Nothing in your library.</div>';
+    el.innerHTML = `<div class="slskd-staged-head">In your library</div><div class="bp-events-list">${body}</div>`;
   } catch (e) {
-    if (req === OTHERS_REQ) el.innerHTML = `<div class="svc-error">Other sources failed: ${escHtml(e.message)}</div>`;
+    if (req === LIBRARY_REQ) el.innerHTML = `<div class="svc-error">Library search failed: ${escHtml(e.message)}</div>`;
   }
 }
-
-// "Send to Inbox": the audio backend on hyperion fetches it into the Inbox in
-// the background; the ingest job files it from there.
-document.getElementById('slskd-others').addEventListener('click', async e => {
-  const btn = e.target.closest('button[data-inbox-source]');
-  if (!btn) return;
-  btn.disabled = true;
-  try {
-    const data = await slskdApi('/api/audio/inbox', { method: 'POST', body: JSON.stringify({
-      source: btn.dataset.inboxSource, id: btn.dataset.inboxId }) });
-    btn.textContent = 'Sent';
-    toast(data.message || 'Sent to Inbox');
-  } catch (err) {
-    btn.disabled = false;
-    toast('Send failed: ' + err.message);
-  }
-});
 
 document.getElementById('slskd-search-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') document.getElementById('btn-slskd-search').onclick();
