@@ -378,7 +378,7 @@ class AudioHandler(BaseHTTPRequestHandler):
             try:
                 self.send_json(200, {"albums": library_search.search(query)})
             except Exception as e:  # noqa: BLE001
-                self.send_json(502, {"error": f"MPD: {e}"[:200]})
+                self.send_json(502, {"error": f"library: {e}"[:200]})
             return
 
         if parsed.path == "/api/audio/info":

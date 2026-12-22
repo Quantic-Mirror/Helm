@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Discovery: click an artist in your library, see related artists.
 
-Runs on hyperion (MPD lives there). The browsable artists are every album
-artist in MPD. An artist's MBID comes from MPD tags, else a MusicBrainz name
+Runs wherever the audio backend runs. The browsable artists are every album
+artist in the library index (library_index.py). An artist's MBID comes from file tags, else a MusicBrainz name
 lookup; related artists come from ListenBrainz Labs. No accounts or API keys.
 Lookups happen on first click and are cached in ~/.cache/helm/discovery/, so
 each artist costs a network round-trip only once (similar lists: 30 days).
@@ -10,14 +10,16 @@ each artist costs a network round-trip only once (similar lists: 30 days).
 import json
 import os
 import re
-import socket
+import sys
 import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 
-MPD_SOCKET = os.environ.get("MPD_SOCKET", f"/run/user/{os.getuid()}/mpd/socket")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library_index
+
 CACHE_DIR = os.path.expanduser(os.environ.get("DISCOVERY_CACHE", "~/.cache/helm/discovery"))
 UA = "Helm-Discovery/1.0 (personal self-hosted dashboard)"
 VARIOUS = "89ad4ac3-39f7-470e-963a-56509c546377"
@@ -33,7 +35,6 @@ _BLOCKED_NAMES = [
 ]
 
 
-
 def norm(name):
     s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"^the\s+", "", s)
@@ -47,53 +48,9 @@ def is_blocked(name):
     return norm(name) in BLOCKED
 
 
-def _q(s):
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _mpd(commands):
-    """Send commands, return one list of lines per command."""
-    results = []
-    with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(30)
-        s.connect(MPD_SOCKET)
-        f = s.makefile("rwb")
-        f.readline()
-        for cmd in commands:
-            f.write((cmd + "\n").encode())
-            f.flush()
-            lines = []
-            while True:
-                raw = f.readline().decode("utf-8", "replace").rstrip("\n")
-                if raw == "OK":
-                    break
-                if raw.startswith("ACK"):
-                    raise RuntimeError(raw)
-                lines.append(raw)
-            results.append(lines)
-    return results
-
-
 def library_artists():
     """-> {name: {"mbid": str|"", "songs": int}} for every album artist."""
-    ids, counts = _mpd(["list albumartist group musicbrainz_albumartistid",
-                        "count group albumartist"])
-    artists, mbid = {}, ""
-    for line in ids:
-        key, _, val = line.partition(": ")
-        if key == "MUSICBRAINZ_ALBUMARTISTID":
-            mbid = val.split(";")[0].strip()
-        elif key == "AlbumArtist" and val:
-            a = artists.setdefault(val, {"mbid": "", "songs": 0})
-            a["mbid"] = a["mbid"] or mbid
-    cur = None
-    for line in counts:
-        key, _, val = line.partition(": ")
-        if key == "AlbumArtist":
-            cur = val
-        elif key == "songs" and cur in artists:
-            artists[cur]["songs"] = int(val)
-    return {n: a for n, a in artists.items()
+    return {n: a for n, a in library_index.artists().items()
             if a["mbid"] != VARIOUS and norm(n) and not is_blocked(n)}
 
 

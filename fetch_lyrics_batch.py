@@ -4,7 +4,7 @@ fetch_lyrics_batch.py — stage lyrics candidates for review before embedding
 them into the music library.
 
 Queries lrclib.net (a free, open, key-less lyrics API -- https://lrclib.net)
-for each track in MPD's library that doesn't already have embedded lyrics.
+for each track in the library index that doesn't already have embedded lyrics.
 Matches on artist + title *and* duration (via lrclib's /api/search, keeping
 only candidates within DURATION_TOLERANCE_SECS of the track's real
 duration), not just fuzzy title text -- this is what the ncmpcpp web
@@ -34,7 +34,6 @@ Usage:
 import argparse
 import json
 import os
-import socket
 import sys
 import time
 import urllib.error
@@ -46,57 +45,18 @@ from lyrics_tags import get_lyrics, UNSUPPORTED_EXTS
 
 MEDIA_LIBRARY_ROOT = os.environ.get("MEDIA_LIBRARY_ROOT") or "/mnt/SharedStuff/Music"
 STAGING_DIR = os.environ.get("LYRICS_STAGING_DIR") or os.path.expanduser("~/.lyrics-staging")
-MPD_HOST = os.environ.get("MPD_HOST", "127.0.0.1")
-MPD_PORT = int(os.environ.get("MPD_PORT", "6600"))
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 DURATION_TOLERANCE_SECS = 3
 REQUEST_DELAY_SECS = 0.6  # be a polite, unhurried client to a free API
 
 
-def mpd_command(sock, cmd):
-    sock.sendall((cmd + "\n").encode())
-    data = b""
-    sock.settimeout(10)
-    while True:
-        chunk = sock.recv(65536)
-        if not chunk:
-            break
-        data += chunk
-        if data.endswith(b"OK\n") or b"\nACK" in data:
-            break
-    return data.decode(errors="replace")
-
-
-def parse_mpd_tracks(raw):
-    """Parses MPD's "key: value" block format (from `search filename ""`)
-    into a list of track dicts, one per "file:" line."""
-    tracks = []
-    current = None
-    for line in raw.splitlines():
-        if line == "OK" or line.startswith("ACK"):
-            break
-        if ":" not in line:
-            continue
-        key, _, value = line.partition(":")
-        value = value.strip()
-        if key == "file":
-            if current is not None:
-                tracks.append(current)
-            current = {"file": value}
-        elif current is not None:
-            current[key] = value
-    if current is not None:
-        tracks.append(current)
-    return tracks
-
-
 def get_all_tracks():
-    sock = socket.create_connection((MPD_HOST, MPD_PORT), timeout=10)
-    sock.recv(200)  # banner
-    raw = mpd_command(sock, 'search filename ""')
-    sock.close()
-    return parse_mpd_tracks(raw)
+    """Every track in the library index (no MPD needed)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts"))
+    import library_index
+    library_index.refresh()
+    return library_index.all_tracks()
 
 
 def search_lrclib(artist, title):
@@ -137,7 +97,7 @@ def main():
     parser.add_argument("--redo", action="store_true")
     args = parser.parse_args()
 
-    print(f"Fetching track list from MPD ({MPD_HOST}:{MPD_PORT})...")
+    print(f"Reading track list from the library index...")
     tracks = get_all_tracks()
     print(f"{len(tracks)} tracks in the library.")
 

@@ -171,3 +171,17 @@ interfaces, including Tailscale, on every boot with no portproxy.
 The keyring and gpg-agent are separate per environment (Linux vs WSL2), so you
 re-enter the passphrase once per boot per environment. gpg-agent caches it for
 the configured TTL after that.
+
+## Music library index (no MPD)
+
+Helm no longer needs MPD. `scripts/library_index.py` walks the library folder,
+reads tags with `mutagen`, and caches them in `~/.cache/helm/library_index.db`
+(only new/changed files are re-read; background rescan every 10 min).
+Same code on both hosts; only the folder path differs:
+
+    pip install mutagen            # or: sudo pacman -S python-mutagen / apt install python3-mutagen
+    export LIBRARY_DIR=/mnt/<drive-letter>/Music   # WSL2 path to the shared NTFS music folder
+    python3 scripts/library_index.py               # first scan (~1 min on ext4, slower on /mnt/*)
+
+Set `LIBRARY_DIR` in the audio-backend's environment/service. Play the library
+with any player on either OS (WACUP, Winamp, Qmmp, rmpc...).
