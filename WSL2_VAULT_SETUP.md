@@ -33,7 +33,7 @@ clone avoids both; `gopass sync` reconciles the two copies through the remote.
 ## Step 1 — packages + GPG (in WSL2)
 
 ```bash
-sudo apt update && sudo apt install -y pass gopass gnupg python3 python3-pip git
+sudo apt update && sudo apt install -y pass gopass gnupg python3 python3-pip python3-mutagen git
 pip install --user yt-dlp
 
 gpg --import ~/gpgkey.asc
@@ -84,6 +84,7 @@ printf '%s' 'PASTE_audio_token_from_linux' > ~/helm/audio_token.txt
 # state from the remote before serving, so a password added on the Linux boot
 # (or from the dashboard) is visible here.
 export PASSWORD_STORE_DIR=$HOME/.password-store
+export LIBRARY_DIR=/mnt/<drive-letter>/Music    # shared NTFS music folder, as seen from WSL2
 gopass sync >/tmp/gopass-sync.log 2>&1 || true
 pkill -f 'vault_server.py 8090'         2>/dev/null
 pkill -f 'audio_grabber_server.py 8091' 2>/dev/null
@@ -179,9 +180,10 @@ reads tags with `mutagen`, and caches them in `~/.cache/helm/library_index.db`
 (only new/changed files are re-read; background rescan every 10 min).
 Same code on both hosts; only the folder path differs:
 
-    pip install mutagen            # or: sudo pacman -S python-mutagen / apt install python3-mutagen
+    sudo apt install -y python3-mutagen            # already done in Step 1; Linux: pacman -S python-mutagen
     export LIBRARY_DIR=/mnt/<drive-letter>/Music   # WSL2 path to the shared NTFS music folder
-    python3 scripts/library_index.py               # first scan (~1 min on ext4, slower on /mnt/*)
+    python3 ~/helm/scripts/library_index.py        # first scan (slower on /mnt/*)
 
-Set `LIBRARY_DIR` in the audio-backend's environment/service. Play the library
+`LIBRARY_DIR` is already exported in `start-helm-backends.sh` (Step 4); the
+backends inherit it. On the Linux boot the default `/mnt/SharedStuff/Music` applies. Play the library
 with any player on either OS (WACUP, Winamp, Qmmp, rmpc...).
