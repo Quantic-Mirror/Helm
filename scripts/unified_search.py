@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The non-Soulseek sources for Helm's unified music search.
 
+Your own library is searched too, so you see what you already have first.
 The Soulseek tab already runs a live slskd search. This adds Internet Archive
 (no key needed) and YouTube (through the audio backend's yt-dlp search) so one
 query shows every place the music could come from. Each source fails on its
@@ -56,9 +57,19 @@ def search_youtube(q, audio_get):
             for r in data.get("results", [])[:LIMIT] if r.get("id")]
 
 
+def search_library(q, audio_get):
+    """Albums already in the library (MPD on hyperion, via the audio backend)."""
+    status, body, _ = audio_get("/api/audio/library?q=" + urllib.parse.quote(q))
+    data = json.loads(body or b"{}")
+    if status != 200:
+        raise RuntimeError(data.get("error") or f"HTTP {status}")
+    return data.get("albums", [])
+
+
 def search_others(q, audio_get):
     """Run every non-Soulseek source in parallel. -> {"results": {...}, "errors": {...}}"""
-    sources = {"archive": lambda: search_archive(q),
+    sources = {"library": lambda: search_library(q, audio_get),
+               "archive": lambda: search_archive(q),
                "youtube": lambda: search_youtube(q, audio_get)}
     results, errors = {}, {}
     with ThreadPoolExecutor(len(sources)) as ex:

@@ -225,6 +225,27 @@ def get_video_info(video_id):
     }, None
 
 
+# ── SEND TO INBOX ────────────────────────────────────────────────────────────
+# Unified search's "Send to Inbox": fetch a YouTube video or Internet Archive
+# item into the music Inbox in the background. The ingest job takes it from there.
+sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
+import threading
+import inbox_fetch
+import library_search
+
+_fetch_lock = threading.Lock()  # one download at a time; they're slow and big
+
+
+def _fetch_in_background(label, fn, *args):
+    def run():
+        with _fetch_lock:
+            try:
+                print(f"inbox fetch {label}: {fn(*args)}", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"inbox fetch {label} FAILED: {e}", flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+
 # ── SOMAFM RADIO PLAYER CONTROL ──────────────────────────────────────────────
 # Runs helm_server.py's SomaFM widget "always on" background player: mpv,
 # playing whichever station is currently selected, as a `soma-radio.service`
@@ -351,6 +372,17 @@ class AudioHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"results": results})
             return
 
+        if parsed.path == "/api/audio/library":
+            query = (parse_qs(parsed.query).get("q", [""])[0]).strip()[:200]
+            if not query:
+                self.send_json(400, {"error": "Missing q parameter"})
+                return
+            try:
+                self.send_json(200, {"albums": library_search.search(query)})
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": f"MPD: {e}"[:200]})
+            return
+
         if parsed.path == "/api/audio/info":
             video_id = (parse_qs(parsed.query).get("id", [""])[0]).strip()
             info, err = get_video_info(video_id)
@@ -393,6 +425,33 @@ class AudioHandler(BaseHTTPRequestHandler):
                 body = {}
             ok, msg = set_soma_radio_station(body.get("station", ""))
             self.send_json(200 if ok else 400, {"ok": ok, "message": msg})
+            return
+
+        if parsed.path == "/api/audio/inbox":
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length)) if length else {}
+            except Exception:
+                body = {}
+            source, ident = body.get("source"), str(body.get("id") or "")
+            try:
+                if source == "youtube":
+                    if not YOUTUBE_VIDEO_ID_RE.match(ident):
+                        raise ValueError("Invalid YouTube video id")
+                    _fetch_in_background("youtube " + ident, inbox_fetch.fetch_youtube, ident,
+                                         [YT_DLP_BIN] + AUDIO_COOKIES_ARGS + YTDLP_EXTRA_ARGS, AUDIO_ENV)
+                    self.send_json(202, {"ok": True, "message": "Downloading to Inbox"})
+                elif source == "archive":
+                    files, total = inbox_fetch.archive_plan(ident)
+                    _fetch_in_background("archive " + ident, inbox_fetch.fetch_archive, ident, files)
+                    self.send_json(202, {"ok": True, "message":
+                                         f"Downloading {len(files)} file(s), {total / 1024**2:.0f} MB, to Inbox"})
+                else:
+                    raise ValueError("source must be youtube or archive")
+            except ValueError as e:
+                self.send_json(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
             return
 
         self.send_json(404, {"error": "Not found"})
