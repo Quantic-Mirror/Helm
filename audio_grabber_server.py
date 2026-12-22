@@ -357,7 +357,17 @@ class AudioHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/audio/discovery":
-            self.send_json(200, discovery.get())
+            self.send_json(200, {"artists": discovery.artists()})
+            return
+
+        if parsed.path == "/api/audio/discovery/related":
+            name = (parse_qs(parsed.query).get("artist") or [""])[0]
+            try:
+                self.send_json(200, discovery.related(name))
+            except KeyError:
+                self.send_json(404, {"error": "not a library artist"})
+            except Exception as e:  # noqa: BLE001 - upstream APIs may be down
+                self.send_json(502, {"error": str(e)[:200]})
             return
 
         if parsed.path == "/api/audio/library":
@@ -395,9 +405,6 @@ class AudioHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
 
 
-        if parsed.path == "/api/audio/discovery/refresh":
-            self.send_json(200, {"started": discovery.start_refresh()})
-            return
 
         if parsed.path == "/api/audio/radio/control":
             length = int(self.headers.get("Content-Length", 0))

@@ -3352,14 +3352,19 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
     <div id="releases-list"></div>
   </div>
 
-  <!-- DISCOVER: artists you don't own, ranked by how many of your library's
-       artists point at them (ListenBrainz similar-artists). -->
+  <!-- DISCOVER: pick an artist from your library, see related artists
+       (ListenBrainz similar-artists). -->
   <div class="music-tab-panel" id="music-discover-body">
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
-      <button id="btn-discover-refresh" class="btn">Rebuild from library</button>
-      <span id="discover-status" class="svc-loading"></span>
+    <div style="display:flex;gap:16px;align-items:flex-start">
+      <div style="flex:0 0 260px">
+        <input type="text" id="discover-filter" placeholder="Filter your artists…" autocomplete="off" spellcheck="false" style="width:100%;margin-bottom:8px">
+        <div id="discover-artists" style="max-height:70vh;overflow:auto"></div>
+      </div>
+      <div style="flex:1;min-width:0">
+        <div id="discover-status" class="svc-loading">Pick an artist from your library.</div>
+        <div id="discover-list"></div>
+      </div>
     </div>
-    <div id="discover-list"></div>
   </div>
 
   <!-- SOULSEEK: queue a search via mail, then pick from the ranked results -->
@@ -9611,40 +9616,50 @@ async function searchLibrary(q) {
 }
 
 
-// Discovery list: similar artists you don't own, seeded from the whole library.
-let DISCOVER_TIMER = null;
+// Discover: click a library artist, see related artists.
+let DISCOVER_ARTISTS = null, DISCOVER_SEL = '';
+function renderDiscoverArtists() {
+  const q = document.getElementById('discover-filter').value.trim().toLowerCase();
+  const rows = (DISCOVER_ARTISTS || []).filter(a => !q || a.name.toLowerCase().includes(q));
+  document.getElementById('discover-artists').innerHTML = rows.map(a => `
+    <div class="bp-event-row discover-artist" data-name="${escHtml(a.name)}" style="cursor:pointer${a.name === DISCOVER_SEL ? ';font-weight:600' : ''}">
+      <span class="bp-event-name">${escHtml(a.name)}</span></div>`).join('') || '<div class="svc-loading">No match.</div>';
+}
 async function loadDiscovery() {
-  clearTimeout(DISCOVER_TIMER);
+  if (DISCOVER_ARTISTS) return;
+  try {
+    DISCOVER_ARTISTS = (await slskdApi('/api/audio/discovery')).artists;
+    renderDiscoverArtists();
+  } catch (e) {
+    document.getElementById('discover-status').className = 'svc-error';
+    document.getElementById('discover-status').textContent = 'Could not load library: ' + e.message;
+  }
+}
+async function showRelated(name) {
+  DISCOVER_SEL = name; renderDiscoverArtists();
   const st = document.getElementById('discover-status');
   const list = document.getElementById('discover-list');
+  st.className = 'svc-loading'; st.textContent = `Looking up ${name}…`; list.innerHTML = '';
   try {
-    const d = await slskdApi('/api/audio/discovery');
-    const s = d.status, r = d.result;
-    if (s.running) {
-      st.className = 'svc-loading';
-      st.textContent = `${s.stage}${s.total ? ` (${s.done}/${s.total})` : ''}…`;
-      DISCOVER_TIMER = setTimeout(loadDiscovery, 4000);
-    } else if (s.error) {
-      st.className = 'svc-error'; st.textContent = s.error;
-    } else {
-      st.className = 'svc-loading';
-      st.textContent = r ? `Built ${new Date(r.built * 1000).toLocaleDateString()} from ${r.seeds} of ${r.library_artists} library artists` : 'Not built yet.';
-    }
-    if (!r) { list.innerHTML = ''; return; }
-    list.innerHTML = '<div class="bp-events-list">' + r.artists.map(a => `
+    const d = await slskdApi('/api/audio/discovery/related?artist=' + encodeURIComponent(name));
+    if (DISCOVER_SEL !== name) return;
+    st.textContent = d.related.length ? `Related to ${name}` : `No related artists found for ${name}.`;
+    list.innerHTML = '<div class="bp-events-list">' + d.related.map(a => `
       <div class="bp-event-row">
         <span class="bp-event-name"><a href="https://musicbrainz.org/artist/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.name)}</a></span>
-        <span class="bp-event-message">like ${a.because.map(escHtml).join(', ')}</span>
+        <span class="bp-event-message">${a.owned ? 'in your library' : ''}</span>
         <button class="btn discover-search" data-name="${escHtml(a.name)}">Soulseek</button>
       </div>`).join('') + '</div>';
   } catch (e) {
-    st.className = 'svc-error'; st.textContent = 'Discovery failed: ' + e.message;
+    if (DISCOVER_SEL !== name) return;
+    st.className = 'svc-error'; st.textContent = 'Lookup failed: ' + e.message;
   }
 }
-document.getElementById('btn-discover-refresh').onclick = async () => {
-  await slskdApi('/api/audio/discovery/refresh', { method: 'POST', body: '{}' });
-  loadDiscovery();
-};
+document.getElementById('discover-filter').addEventListener('input', renderDiscoverArtists);
+document.getElementById('discover-artists').addEventListener('click', e => {
+  const r = e.target.closest('.discover-artist');
+  if (r) showRelated(r.dataset.name);
+});
 document.getElementById('discover-list').addEventListener('click', e => {
   const b = e.target.closest('.discover-search');
   if (!b) return;

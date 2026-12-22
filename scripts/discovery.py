@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Discovery lists: artists you don't own, ranked by how many of the artists in
-your WHOLE library point at them.
+"""Discovery: click an artist in your library, see related artists.
 
-Runs on hyperion (MPD lives there). Seeds = every album artist in MPD, weighted
-by log(track count). Artist MBIDs come from MPD tags, else a cached MusicBrainz
-name lookup. "Similar artists" come from ListenBrainz Labs. No accounts or API
-keys. Everything is cached in ~/.cache/helm/discovery/ so a refresh only pays
-for artists it hasn't seen.
+Runs on hyperion (MPD lives there). The browsable artists are every album
+artist in MPD. An artist's MBID comes from MPD tags, else a MusicBrainz name
+lookup; related artists come from ListenBrainz Labs. No accounts or API keys.
+Lookups happen on first click and are cached in ~/.cache/helm/discovery/, so
+each artist costs a network round-trip only once (similar lists: 30 days).
 """
 import json
-import math
 import os
 import re
 import socket
-import threading
 import time
 import unicodedata
 import urllib.error
@@ -26,10 +23,6 @@ UA = "Helm-Discovery/1.0 (personal self-hosted dashboard)"
 VARIOUS = "89ad4ac3-39f7-470e-963a-56509c546377"
 LB_ALGO = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
 SIMILAR_TTL = 30 * 86400
-TOP_N = 150
-# MusicBrainz name lookups are slow (global rate limit), so each rebuild only
-# resolves the biggest artists by track count; the rest fill in on later rebuilds.
-LOOKUPS_PER_RUN = 300
 
 # Hard filter: never recommend these, never use them as a seed, never show them
 # as a "because". The National, Matt Berninger and their projects/members.
@@ -39,8 +32,6 @@ _BLOCKED_NAMES = [
     "Matt Berninger & Brent Knopf", "Brent Knopf", "Cleaners from Venus",
 ]
 
-_lock = threading.Lock()
-STATUS = {"running": False, "stage": "", "done": 0, "total": 0, "error": None}
 
 
 def norm(name):
@@ -156,106 +147,52 @@ def similar(mbid):
             for r in _get_json(url) if r.get("artist_mbid") and r.get("name")]
 
 
-# ── build ───────────────────────────────────────────────────────────────────
+# ── public API ──────────────────────────────────────────────────────────────
 
-def refresh():
-    """Rebuild the discovery list. Safe to call from a thread; one at a time."""
-    if not _lock.acquire(blocking=False):
-        return False
-    STATUS.update(running=True, stage="reading library", done=0, total=0, error=None)
-    try:
-        artists = library_artists()
-        mb_cache = _load("mbids.json")
-        sim_cache = _load("similar.json")
+def artists():
+    """Library artists for the browser: [{"name","songs"}], A-Z."""
+    lib = library_artists()
+    return sorted(({"name": n, "songs": a["songs"]} for n, a in lib.items()),
+                  key=lambda a: norm(a["name"]))
 
-        # 1. MBIDs for artists MPD has no tag for (MusicBrainz: 1 request/second).
-        by_size = sorted(artists, key=lambda n: artists[n]["songs"], reverse=True)[:LOOKUPS_PER_RUN]
-        todo = [n for n in by_size if not artists[n]["mbid"] and norm(n) not in mb_cache]
-        STATUS.update(stage="matching artists to MusicBrainz", total=len(todo))
-        for i, name in enumerate(todo):
-            try:
-                mb_cache[norm(name)] = resolve_mbid(name)
-            except Exception:  # noqa: BLE001 - leave uncached, retry next refresh
-                pass
-            STATUS["done"] = i + 1
-            if i % 20 == 19:
-                _save("mbids.json", mb_cache)
-            time.sleep(1.1)
-        _save("mbids.json", mb_cache)
-        for n, a in artists.items():
-            a["mbid"] = a["mbid"] or mb_cache.get(norm(n), "")
 
-        seeds = {a["mbid"]: (n, math.log1p(a["songs"])) for n, a in artists.items() if a["mbid"]}
-        # 2. Similar artists per seed, cached for 30 days.
-        now = time.time()
-        stale = [m for m in seeds if now - sim_cache.get(m, {}).get("at", 0) > SIMILAR_TTL]
-        STATUS.update(stage="finding similar artists", done=0, total=len(stale))
-        for i, m in enumerate(stale):
-            try:
-                sim_cache[m] = {"at": now, "artists": similar(m)}
-            except Exception:  # noqa: BLE001
-                pass
-            STATUS["done"] = i + 1
-            if i % 25 == 24:
-                _save("similar.json", sim_cache)
-            time.sleep(0.3)
+def related(name):
+    """Related artists for one library artist, best first. Each entry says
+    whether you already own it. -> {"artist", "mbid", "related": [...]}"""
+    if is_blocked(name):
+        return {"artist": name, "mbid": "", "related": []}
+    lib = library_artists()
+    if name not in lib:
+        raise KeyError(name)
+    mbid = lib[name]["mbid"]
+    mb_cache = _load("mbids.json")
+    if not mbid:
+        key = norm(name)
+        if key not in mb_cache:
+            mb_cache[key] = resolve_mbid(name)
+            _save("mbids.json", mb_cache)
+        mbid = mb_cache[key]
+    if not mbid:
+        return {"artist": name, "mbid": "", "related": []}
+    sim_cache = _load("similar.json")
+    ent = sim_cache.get(mbid)
+    if not ent or time.time() - ent["at"] > SIMILAR_TTL:
+        ent = sim_cache[mbid] = {"at": time.time(), "artists": similar(mbid)}
         _save("similar.json", sim_cache)
-
-        # 3. Score candidates you don't already own.
-        STATUS.update(stage="ranking")
-        owned_mbids = set(seeds)
-        owned_names = {norm(n) for n in artists}
-        cands = {}
-        for m, (seed_name, weight) in seeds.items():
-            sims = sim_cache.get(m, {}).get("artists", [])
-            top = max((s["score"] for s in sims), default=0)
-            if not top:
-                continue
-            for s in sims:
-                if (s["mbid"] in owned_mbids or norm(s["name"]) in owned_names
-                        or s["mbid"] == VARIOUS or is_blocked(s["name"])):
-                    continue
-                c = cands.setdefault(s["mbid"], {"name": s["name"], "mbid": s["mbid"],
-                                                 "score": 0.0, "from": []})
-                part = weight * s["score"] / top
-                c["score"] += part
-                c["from"].append((part, seed_name))
-        ranked = sorted(cands.values(), key=lambda c: c["score"], reverse=True)[:TOP_N]
-        for c in ranked:
-            c["because"] = [n for _, n in sorted(c.pop("from"), reverse=True)[:3]]
-            c["score"] = round(c["score"], 2)
-        _save("result.json", {"built": int(time.time()), "seeds": len(seeds),
-                              "library_artists": len(artists), "artists": ranked})
-        STATUS.update(stage="done")
-        return True
-    except Exception as e:  # noqa: BLE001
-        STATUS["error"] = str(e)[:200]
-        return False
-    finally:
-        STATUS["running"] = False
-        _lock.release()
-
-
-def start_refresh():
-    if STATUS["running"]:
-        return False
-    threading.Thread(target=refresh, daemon=True).start()
-    return True
-
-
-def get():
-    res = _load("result.json")
-    if res:  # also scrub results built before the blocklist changed
-        res["artists"] = [a for a in res["artists"] if not is_blocked(a["name"])]
-        for a in res["artists"]:
-            a["because"] = [b for b in a["because"] if not is_blocked(b)]
-    return {"status": dict(STATUS), "result": res or None}
+    owned_mbids = {a["mbid"] for a in lib.values() if a["mbid"]} | \
+        {m for m in mb_cache.values() if m}
+    owned_names = {norm(n) for n in lib}
+    out = []
+    for s in ent["artists"]:
+        if s["mbid"] == VARIOUS or is_blocked(s["name"]):
+            continue
+        out.append({"name": s["name"], "mbid": s["mbid"], "score": s["score"],
+                    "owned": s["mbid"] in owned_mbids or norm(s["name"]) in owned_names})
+    return {"artist": name, "mbid": mbid, "related": out}
 
 
 if __name__ == "__main__":
     import sys
-    refresh()
-    out = _load("result.json")
-    print(STATUS)
-    for c in out.get("artists", [])[:int(sys.argv[1]) if len(sys.argv) > 1 else 25]:
-        print(f"{c['score']:6.2f}  {c['name']:32s} <- {', '.join(c['because'])}")
+    r = related(sys.argv[1])
+    for a in r["related"][:20]:
+        print(f"{'own' if a['owned'] else '   '} {a['score']:6d} {a['name']}")
