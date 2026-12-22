@@ -161,7 +161,7 @@ assert('unhiding loads only that iframe', frames['freshrss-frame'].getAttribute(
 // 9. menu content
 state = { settings: { hiddenTabs: ['journal'] } }; renderTabMenu();
 assert('menu has one checkbox per toggleable tab', (menu.innerHTML.match(/type="checkbox"/g) || []).length === TABS.length - 1);
-assert('unchecked when hidden', /data-tab-toggle="log"><\/label>|data-tab-toggle="log"> <span>/.test(menu.innerHTML) && !/data-tab-toggle="log" checked/.test(menu.innerHTML));
+assert('unchecked when hidden', /data-tab-toggle="journal"><\/label>|data-tab-toggle="journal"> <span>/.test(menu.innerHTML) && !/data-tab-toggle="journal" checked/.test(menu.innerHTML));
 assert('checked when visible', /data-tab-toggle="news" checked/.test(menu.innerHTML));
 assert('has Show all', menu.innerHTML.includes('btn-tabs-all'));
 console.log(JSON.stringify(out));
