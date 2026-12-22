@@ -61,8 +61,7 @@ for t in TABS:
 
 check("VALID_TABS is derived from the nav, not a hand list",
       re.search(r"const VALID_TABS = \['dashboard', \.\.\.Array\.from\(document\.querySelectorAll\('#tab-nav", HTML) is not None)
-check("log and finances are routable (they were missing from the old hand list)",
-      "log" in TABS and "finances" in TABS)
+check("removed tabs are not routable", "log" not in TABS and "finances" not in TABS)
 
 always = json.loads(re.search(r"const ALWAYS_VISIBLE_TABS = (\[.*?\]);", HTML).group(1).replace("'", '"'))
 default_hidden = json.loads(re.search(r"const DEFAULT_HIDDEN_TABS = (\[.*?\]);", HTML).group(1).replace("'", '"'))
@@ -113,12 +112,12 @@ applyTabVisibility();
 assert('existing install shows every tab', Object.values(vis()).every(Boolean));
 
 // 2. hide / show
-setTabHidden('finances', true);
-assert('hide finances', vis().finances === false && state.settings.hiddenTabs.includes('finances') && saves === 1);
-setTabHidden('finances', true);
-assert('hiding twice does not duplicate', state.settings.hiddenTabs.filter(t => t === 'finances').length === 1);
-setTabHidden('finances', false);
-assert('show finances again', vis().finances === true && !state.settings.hiddenTabs.includes('finances'));
+setTabHidden('news', true);
+assert('hide news', vis().news === false && state.settings.hiddenTabs.includes('news') && saves === 1);
+setTabHidden('news', true);
+assert('hiding twice does not duplicate', state.settings.hiddenTabs.filter(t => t === 'news').length === 1);
+setTabHidden('news', false);
+assert('show news again', vis().news === true && !state.settings.hiddenTabs.includes('news'));
 
 // 3. dashboard and services cannot be hidden
 setTabHidden('services', true); setTabHidden('dashboard', true);
@@ -146,7 +145,7 @@ state = {}; applyTabVisibility();
 assert('missing settings tolerated', Object.values(vis()).every(Boolean));
 
 // 7. switchTab() refuses hidden tabs (the real guard line)
-state = { settings: { hiddenTabs: ['finances'] } };
+state = { settings: { hiddenTabs: ['news'] } };
 const realGuard = %(guard)s;
 assert('router guard redirects hidden tab', realGuard);
 
@@ -160,7 +159,7 @@ setTabHidden('reader', false);
 assert('unhiding loads only that iframe', frames['freshrss-frame'].getAttribute('src') === 'https://r' && !frames['leafwiki-frame'].getAttribute('src'));
 
 // 9. menu content
-state = { settings: { hiddenTabs: ['log'] } }; renderTabMenu();
+state = { settings: { hiddenTabs: ['journal'] } }; renderTabMenu();
 assert('menu has one checkbox per toggleable tab', (menu.innerHTML.match(/type="checkbox"/g) || []).length === TABS.length - 1);
 assert('unchecked when hidden', /data-tab-toggle="log"><\/label>|data-tab-toggle="log"> <span>/.test(menu.innerHTML) && !/data-tab-toggle="log" checked/.test(menu.innerHTML));
 assert('checked when visible', /data-tab-toggle="news" checked/.test(menu.innerHTML));
@@ -178,7 +177,7 @@ else:
     guard_line = "if (!isTabVisible(tab)) tab = 'dashboard';"
     check("switchTab has the hidden-tab guard as its first statement",
           switch.split("{", 1)[1].lstrip().startswith("if (!isTabVisible(tab)) tab = 'dashboard';"))
-    guard_expr = "(function(){ let tab = 'finances'; " + guard_line + " return tab === 'dashboard'; })()"
+    guard_expr = "(function(){ let tab = 'news'; " + guard_line + " return tab === 'dashboard'; })()"
     js = HARNESS % {"tabs": json.dumps(TABS), "funcs": funcs, "consts": consts, "guard": guard_expr}
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
         f.write(js)
