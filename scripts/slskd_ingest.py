@@ -23,6 +23,8 @@ import argparse
 import fcntl
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -76,7 +78,7 @@ def acoustid_key():
     return key
 
 
-def beets_config():
+def beets_config(interactive=False):
     """Path of the beets config to use. The committed config plus the AcoustID
     key (if any) goes into a 0600 copy outside the repo, so the key never
     lands in git. Without a key, chroma is dropped rather than left failing."""
@@ -87,11 +89,15 @@ def beets_config():
     else:
         text = text.replace("plugins: [musicbrainz, chroma, lyrics]",
                             "plugins: [musicbrainz, lyrics]")
-    os.makedirs(os.path.dirname(RUNTIME_CONFIG), exist_ok=True)
-    fd = os.open(RUNTIME_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    path = RUNTIME_CONFIG
+    if interactive:   # the copy used by the "accept" command in review mail
+        text = text.replace("quiet: yes", "quiet: no")
+        path = RUNTIME_CONFIG.replace(".runtime.", ".accept.")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(text)
-    return RUNTIME_CONFIG
+    return path
 
 
 def log(msg):
@@ -173,6 +179,38 @@ def album_dirs(root):
     return out
 
 
+CAND_RE = re.compile(r"^Candidate: (.+?) \(([0-9a-f-]{36})\) from MusicBrainz")
+DIST_RE = re.compile(r"^Success\. Distance: ([0-9.]+)")
+
+
+def best_candidate(output):
+    """Closest MusicBrainz candidate beets evaluated, from `beet import -vv`
+    output: (label, mbid, distance) or None. Only these two line shapes are read,
+    so nothing else in the verbose output (URLs, the API key) is kept."""
+    best, cur = None, None
+    for line in output.splitlines():
+        m = CAND_RE.match(line.strip())
+        if m:
+            cur = (m.group(1), m.group(2))
+            continue
+        m = DIST_RE.match(line.strip())
+        if m and cur:
+            d = float(m.group(1))
+            if best is None or d < best[2]:
+                best = (cur[0], cur[1], d)
+            cur = None
+    return best
+
+
+def review_line(name, cand, path):
+    if not cand:
+        return name
+    label, mbid, dist = cand
+    return (f"{name}\n      closest match: {label} ({dist:.2f} off, 0 = exact)\n"
+            f"      accept: beet -c {beets_config(interactive=True)} -l {BEETS_DB} -d {LIBRARY} "
+            f"import -S {mbid} {shlex.quote(path)}")
+
+
 def import_albums(dry_run=False):
     """Run beets on each album folder. Returns (imported, left_for_review)."""
     imported, review = [], []
@@ -184,7 +222,7 @@ def import_albums(dry_run=False):
             review.append(name)
             continue
         cmd = ["beet", "-c", config, "-l", BEETS_DB, "-d", LIBRARY,
-               "import", path]
+               "-vv", "import", path]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         # beets exits 0 whether it imported or skipped, so judge by what is left
         # on disk: a moved album leaves no audio behind; a skipped one does.
@@ -194,7 +232,8 @@ def import_albums(dry_run=False):
         if r.returncode != 0 and still_there:
             review.append(f"{name}  (beets error: {r.stderr.strip()[-120:]})")
         elif still_there:
-            review.append(name)
+            review.append(review_line(
+                name, best_candidate(r.stdout + "\n" + r.stderr), path))
         else:
             imported.append(name)
             shutil.rmtree(path, ignore_errors=True)   # beets leaves the empty shell
@@ -249,7 +288,8 @@ def main():
         for name in imported:
             emit("music", "imported", name, f"imported {name}")
         for name in review:
-            emit("music", "review", name, f"left for beets review: {name}")
+            emit("music", "review", name.split("\n")[0],
+                 f"left for beets review: {name.split(chr(10))[0]}")
 
     if (imported or review or moved) and not args.no_mail and not args.dry_run:
         lines = []
