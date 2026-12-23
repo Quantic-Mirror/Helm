@@ -127,6 +127,14 @@ function badQuery(file) {
   return `${parts[0].replace(/_/g, ' ')} ${title || album}`.replace(/\s+/g, ' ').trim();
 }
 
+// Artist and title of an unreadable file, from its path (same rules as badQuery).
+function badParts(file) {
+  const parts = file.split('/');
+  const title = parts[parts.length - 1].replace(/\.[^.]+$/, '').replace(/^\s*(\d+\s*[-._)]\s*)+/, '').replace(/^.*-\d+-/, '');
+  const album = parts.length > 2 ? parts[parts.length - 2].replace(/^\[\d{4}\]\s*/, '') : '';
+  return { artist: parts[0].replace(/_/g, ' '), song: title, album };
+}
+
 // Duplicates: one card per recording, every copy listed, recommended keeper marked.
 function dupSection(x) {
   const card = g => `<div class="dup-group" data-tier="${g.tier}">
@@ -174,7 +182,8 @@ async function loadHealth(force) {
       sec('Low quality', d.low_quality, a => r(`${a.artist} — ${a.album}`, `${a.kbps} kbps, ${a.tracks} tr`, `${a.artist} ${a.album}`, a.kbps), `lossy albums under ${d.low_kbps} kbps`)
       + sec('Incomplete albums', d.incomplete, a => r(`${a.artist} — ${a.album}`, `${a.have}/${a.of}, missing ${a.missing.join(', ')}`, `${a.artist} ${a.album}`))
       + dupSection(d.duplicates)
-      + sec('Unreadable files', d.unreadable, x => r(x.file, '', badQuery(x.file)), 'corrupt headers; re-download')
+      + sec('Unreadable files', d.unreadable, x => r(x.file, '', badQuery(x.file)).replace('</div>',
+        `<button class="btn bad-redownload" data-file="${escHtml(x.file)}">Re-download</button></div>`), 'corrupt headers. Re-download fetches that one track and swaps it in; Soulseek lets you search by hand')
       + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')))
       + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
       + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');

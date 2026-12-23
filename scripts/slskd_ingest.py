@@ -30,6 +30,7 @@ import subprocess
 import sys
 
 from activity import emit
+import repair_unreadable
 from slskd_inbox_sync import report_synced
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -273,6 +274,7 @@ def main():
             # told it reached the Inbox. This replaces the old inbox-sync timer's report.
             report_synced(rels)
 
+    repaired = repair_unreadable.repair_singles(INBOX, LIBRARY, args.dry_run, log=log)
     imported, review = import_albums(args.dry_run)
     if not args.dry_run:
         # beets prunes directories it leaves empty, up to the library root, and the
@@ -285,14 +287,19 @@ def main():
     if not args.dry_run:
         if moved:
             emit("music", "pulled", "pulled", f"{moved} file(s) pulled from the VPS")
+        for old, new in repaired:
+            emit("music", "imported", new, f"repaired unreadable file: {old}")
         for name in imported:
             emit("music", "imported", name, f"imported {name}")
         for name in review:
             emit("music", "review", name.split("\n")[0],
                  f"left for beets review: {name.split(chr(10))[0]}")
 
-    if (imported or review or moved) and not args.no_mail and not args.dry_run:
+    if (imported or review or moved or repaired) and not args.no_mail and not args.dry_run:
         lines = []
+        if repaired:
+            lines += ["Replaced unreadable files (old copies are in .helm-trash):"] + \
+                     [f"  ~ {new}" for _old, new in repaired] + [""]
         if imported:
             lines += [f"Imported into {LIBRARY}:"] + [f"  + {n}" for n in imported]
         if review:

@@ -765,7 +765,16 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 };
 
 
-document.getElementById('health-body').addEventListener('click', e => {
+document.getElementById('health-body').addEventListener('click', async e => {
+  const rd = e.target.closest('.bad-redownload');
+  if (rd) {
+    rd.disabled = true; rd.textContent = 'Sending…';
+    try {
+      await slskdApi('/api/slskd/send', { method: 'POST', body: JSON.stringify({ ...badParts(rd.dataset.file), kind: 'track' }) });
+      rd.textContent = 'Queued';
+    } catch (err) { rd.disabled = false; rd.textContent = 'Re-download'; alert('Could not queue: ' + err.message); }
+    return;
+  }
   if (e.target.id === 'dup-apply-checked') {
     const files = [...document.querySelectorAll('.dup-cb:checked')].map(c => c.value);
     if (!files.length) return alert('Nothing checked.');
