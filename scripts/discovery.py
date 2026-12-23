@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -104,6 +105,107 @@ def similar(mbid):
             for r in _get_json(url) if r.get("artist_mbid") and r.get("name")]
 
 
+# ── MBID resolution: status, bulk lookup, manual picks ──────────────────────
+
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_bulk = {"running": False, "done": 0, "total": 0, "error": ""}
+_bulk_lock = threading.Lock()
+
+
+def mbid_state(name, tag_mbid, cache=None, overrides=None):
+    """tag | picked | resolved | failed | unchecked  (no network)."""
+    if tag_mbid:
+        return "tag"
+    cache = _load("mbids.json") if cache is None else cache
+    overrides = _load("mbid_overrides.json") if overrides is None else overrides
+    key = norm(name)
+    if overrides.get(key):
+        return "picked"
+    if key not in cache:
+        return "unchecked"
+    return "resolved" if cache[key] else "failed"
+
+
+def bulk_status():
+    lib = library_artists()
+    cache, ov = _load("mbids.json"), _load("mbid_overrides.json")
+    counts = {}
+    for n, a in lib.items():
+        st = mbid_state(n, a["mbid"], cache, ov)
+        counts[st] = counts.get(st, 0) + 1
+    with _bulk_lock:
+        return {**_bulk, "counts": counts}
+
+
+def _bulk_run(names):
+    try:
+        cache = _load("mbids.json")
+        for n in names:
+            with _bulk_lock:
+                if not _bulk["running"]:
+                    break
+            key = norm(n)
+            if key not in cache:
+                try:
+                    cache[key] = resolve_mbid(n)
+                except Exception as e:  # noqa: BLE001 - MusicBrainz busy: stop, keep progress
+                    with _bulk_lock:
+                        _bulk["error"] = str(e)[:120]
+                    break
+                time.sleep(1.1)
+            with _bulk_lock:
+                _bulk["done"] += 1
+            if _bulk["done"] % 10 == 0:
+                _save("mbids.json", {**_load("mbids.json"), **cache})
+        _save("mbids.json", {**_load("mbids.json"), **cache})
+    finally:
+        with _bulk_lock:
+            _bulk["running"] = False
+
+
+def resolve_all():
+    """Look up every library artist that has no tag MBID and no cached answer, in the
+    background (MusicBrainz allows ~1 request a second). -> started?"""
+    lib = library_artists()
+    cache, ov = _load("mbids.json"), _load("mbid_overrides.json")
+    todo = [n for n, a in sorted(lib.items(), key=lambda kv: -kv[1]["songs"])
+            if mbid_state(n, a["mbid"], cache, ov) == "unchecked"]
+    with _bulk_lock:
+        if _bulk["running"] or not todo:
+            return False
+        _bulk.update(running=True, done=0, total=len(todo), error="")
+    threading.Thread(target=_bulk_run, args=(todo,), daemon=True).start()
+    return True
+
+
+def candidates(name):
+    """Closest MusicBrainz artists for a name, for a manual pick."""
+    q = re.sub(r"[+!(){}\[\]^\"~*?:\\/]", " ", name)          # Lucene special characters
+    url = "https://musicbrainz.org/ws/2/artist/?fmt=json&limit=10&query=" + \
+        urllib.parse.quote(f'artist:({q}) OR alias:({q})')
+    out = []
+    for a in _get_json(url).get("artists", []):
+        out.append({"mbid": a["id"], "name": a.get("name", ""), "score": a.get("score", 0),
+                    "note": ", ".join(x for x in (a.get("disambiguation"), a.get("type"),
+                                                  a.get("country"),
+                                                  (a.get("life-span") or {}).get("begin", "")[:4]) if x)})
+    return out
+
+
+def set_override(name, mbid):
+    """Pin an MBID for a library artist (empty mbid clears the pin)."""
+    if name not in library_artists():
+        raise KeyError(name)
+    ov = _load("mbid_overrides.json")
+    if mbid:
+        if not _UUID.match(mbid):
+            raise ValueError("not a MusicBrainz ID")
+        ov[norm(name)] = mbid
+    else:
+        ov.pop(norm(name), None)
+    _save("mbid_overrides.json", ov)
+
+
 # ── public API ──────────────────────────────────────────────────────────────
 
 def artists():
@@ -121,7 +223,7 @@ def related(name):
     lib = library_artists()
     if name not in lib:
         raise KeyError(name)
-    mbid = lib[name]["mbid"]
+    mbid = lib[name]["mbid"] or _load("mbid_overrides.json").get(norm(name), "")
     mb_cache = _load("mbids.json")
     if not mbid:
         key = norm(name)
@@ -162,7 +264,7 @@ def missing(name):
     lib = library_artists()
     if name not in lib:
         raise KeyError(name)
-    mbid = lib[name]["mbid"]
+    mbid = lib[name]["mbid"] or _load("mbid_overrides.json").get(norm(name), "")
     mb_cache = _load("mbids.json")
     if not mbid:
         key = norm(name)

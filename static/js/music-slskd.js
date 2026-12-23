@@ -212,6 +212,57 @@ async function exportNoDate() {
   } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
 }
 
+// Artists without a MusicBrainz ID: look them all up, then pick by hand where the name did not match.
+function mbidSection(x) {
+  const st = x.states || {};
+  const label = { failed: 'no match', unchecked: 'not looked up', resolved: 'found by name', picked: 'picked by you' };
+  const row = a => `<div class="bp-event-row"><span class="bp-event-name">${escHtml(a.name)}</span>
+    <span class="bp-event-message">${a.songs} songs · ${label[a.state] || a.state}</span>
+    ${a.state === 'failed' || a.state === 'picked' ? `<button class="btn mbid-pick" data-name="${escHtml(a.name)}">Pick…</button>` : ''}
+    <div class="mbid-cands" style="width:100%"></div></div>`;
+  return `<details style="margin:8px 0"${st.failed && st.failed < 25 ? ' open' : ''}>
+    <summary><strong>Artists without a MusicBrainz ID</strong> (${x.count})
+      <span class="slskd-hint">Discover looks these up by name. ${st.failed || 0} found no match, ${st.unchecked || 0} not looked up yet.</span></summary>
+    <div class="dup-bar">
+      <button class="btn" id="mbid-resolve-all"${st.unchecked ? '' : ' disabled'}>Look up all ${st.unchecked || 0} remaining</button>
+      <span id="mbid-progress" class="slskd-hint"></span></div>
+    <div class="bp-events-list">${x.items.map(row).join('') || '<div class="svc-loading">None.</div>'}
+      ${x.count > x.items.length ? `<div class="svc-loading">…and ${x.count - x.items.length} more</div>` : ''}</div></details>`;
+}
+
+async function mbidResolveAll() {
+  const prog = document.getElementById('mbid-progress'), btn = document.getElementById('mbid-resolve-all');
+  btn.disabled = true;
+  try { await slskdApi('/api/audio/mbid/resolve-all', { method: 'POST', body: '{}' }); } catch (e) { prog.textContent = e.message; return; }
+  const tick = async () => {
+    try {
+      const s = await slskdApi('/api/audio/mbid/status');
+      if (s.running) {
+        prog.textContent = `Looking up… ${s.done}/${s.total}`;
+        setTimeout(tick, 3000);
+      } else {
+        prog.textContent = s.error ? `Stopped: ${s.error}` : 'Done.';
+        loadHealth(true);
+      }
+    } catch (e) { prog.textContent = e.message; }
+  };
+  tick();
+}
+
+async function mbidShowCandidates(btn) {
+  const box = btn.parentElement.querySelector('.mbid-cands');
+  box.innerHTML = '<div class="svc-loading">Searching MusicBrainz…</div>';
+  try {
+    const { candidates } = await slskdApi('/api/audio/mbid/candidates?artist=' + encodeURIComponent(btn.dataset.name));
+    box.innerHTML = (candidates.length ? candidates.map(c => `<div class="dup-file">
+        <button class="btn mbid-use" data-name="${escHtml(btn.dataset.name)}" data-mbid="${c.mbid}">Use</button>
+        <span><strong>${escHtml(c.name)}</strong> <span class="slskd-hint">${escHtml(c.note)} · score ${c.score}</span></span>
+        <a href="https://musicbrainz.org/artist/${c.mbid}" target="_blank" rel="noopener">view</a></div>`).join('')
+      : '<div class="svc-loading">No candidates.</div>')
+      + `<div class="dup-file"><button class="btn mbid-use" data-name="${escHtml(btn.dataset.name)}" data-mbid="">Clear my pick</button></div>`;
+  } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
+}
+
 // Duplicates: one card per recording, every copy listed, recommended keeper marked.
 function dupSection(x) {
   const card = g => `<div class="dup-group" data-tier="${g.tier}">
@@ -264,7 +315,7 @@ async function loadHealth(force) {
       + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'missing artist, title or album. Album-only gaps can be previewed below; fully untagged files need a tagger') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button> <button class="btn" id="picard-export">Export list for Picard</button></div><div id="picard-help"></div><div id="album-fix-body"></div></details>')
       + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''), 'compilations count once per artist, so this is higher than the folder count')
         .replace('</details>', `<div class="dup-bar"><button class="btn" id="date-fix-open">Preview dates from folder names…</button> <button class="btn" id="nodate-export">Export the rest for Picard / beets</button></div><div id="date-fix-body"></div></details>`)
-      + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');
+      + mbidSection(d.no_mbid);
   } catch (e) {
     st.className = 'svc-error'; st.textContent = 'Could not load health report: ' + e.message;
   }

@@ -768,6 +768,15 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 document.getElementById('health-body').addEventListener('click', async e => {
   if (e.target.id === 'album-fix-open') return loadAlbumFixes();
   if (e.target.id === 'picard-export') return exportForPicard();
+  if (e.target.id === 'mbid-resolve-all') return mbidResolveAll();
+  if (e.target.classList.contains('mbid-pick')) return mbidShowCandidates(e.target);
+  if (e.target.classList.contains('mbid-use')) {
+    try {
+      await slskdApi('/api/audio/mbid/set', { method: 'POST', body: JSON.stringify({ artist: e.target.dataset.name, mbid: e.target.dataset.mbid }) });
+      loadHealth(true);
+    } catch (err) { alert('Could not save: ' + err.message); }
+    return;
+  }
   if (e.target.id === 'date-fix-open') return loadDateFixes();
   if (e.target.id === 'nodate-export') return exportNoDate();
   if (e.target.id === 'date-fix-all') return document.querySelectorAll('.df-cb').forEach(c => c.checked = true);

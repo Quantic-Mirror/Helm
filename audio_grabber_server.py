@@ -388,6 +388,18 @@ class AudioHandler(BaseHTTPRequestHandler):
                 self.send_json(502, {"error": str(e)[:200]})
             return
 
+        if parsed.path == "/api/audio/mbid/status":
+            self.send_json(200, discovery.bulk_status())
+            return
+
+        if parsed.path == "/api/audio/mbid/candidates":
+            name = (parse_qs(parsed.query).get("artist") or [""])[0]
+            try:
+                self.send_json(200, {"candidates": discovery.candidates(name)})
+            except Exception as e:  # noqa: BLE001 - MusicBrainz may be down
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
         if parsed.path == "/api/audio/library/album-fixes":
             try:
                 self.send_json(200, {"fixes": library_health.album_fixes()})
@@ -444,6 +456,22 @@ class AudioHandler(BaseHTTPRequestHandler):
                 self.send_json(200, library_health.apply_album_fixes(items))
             except Exception as e:  # noqa: BLE001
                 self.send_json(502, {"error": str(e)[:200]})
+            return
+
+        if parsed.path == "/api/audio/mbid/resolve-all":
+            self.send_json(200, {"started": discovery.resolve_all()})
+            return
+
+        if parsed.path == "/api/audio/mbid/set":
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length)) if length else {}
+                discovery.set_override(str(body.get("artist") or ""), str(body.get("mbid") or ""))
+                self.send_json(200, {"ok": True})
+            except KeyError:
+                self.send_json(404, {"error": "not a library artist"})
+            except ValueError as e:
+                self.send_json(400, {"error": str(e)})
             return
 
         if parsed.path == "/api/audio/library/date-fixes":

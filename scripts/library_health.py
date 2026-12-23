@@ -404,8 +404,12 @@ def report():
     low.sort(key=lambda a: a["kbps"])
     incomplete.sort(key=lambda a: (a["artist"].lower(), a["album"].lower()))
 
-    no_mbid = sorted(({"name": n, "songs": a["n"]} for n, a in artists.items()
-                      if not a["mbid"] and not is_blocked(n)), key=lambda a: -a["songs"])
+    import discovery
+    mb_cache, mb_ov = discovery._load("mbids.json"), discovery._load("mbid_overrides.json")
+    order = {"failed": 0, "unchecked": 1, "resolved": 2, "picked": 3}
+    no_mbid = sorted(({"name": n, "songs": a["n"], "state": discovery.mbid_state(n, "", mb_cache, mb_ov)}
+                      for n, a in artists.items() if not a["mbid"] and not is_blocked(n)),
+                     key=lambda a: (order.get(a["state"], 9), -a["songs"]))
     bad = library_index.bad_files()
 
     def cut(x):
@@ -414,7 +418,7 @@ def report():
             "duplicates": {**cut(dups), "safe": sum(d["tier"] == "safe" for d in dups),
                            "review": sum(d["tier"] == "review" for d in dups)}, "low_quality": cut(low), "incomplete": cut(incomplete),
             "untagged": cut(untagged), "no_date": cut(nodate), "unreadable": cut([{"file": f} for f in bad]),
-            "no_mbid": cut(no_mbid)}
+            "no_mbid": {**cut(no_mbid), "states": {k: sum(x["state"] == k for x in no_mbid) for k in order}}}
 
 
 if __name__ == "__main__":
