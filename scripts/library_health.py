@@ -283,6 +283,23 @@ def apply_album_fixes(items):
     return {"written": written, "skipped": skipped}
 
 
+EXPORT_DIR = os.path.expanduser(os.environ.get("TAGGING_EXPORT_DIR", "~/Music-tagging"))
+
+
+def export_missing_tags():
+    """Write every Missing-tags file (full paths) for Picard. -> {"count","dir","txt","m3u"}."""
+    root = library_index.LIBRARY_DIR
+    paths = sorted(os.path.join(root, r[0]) for r in library_index.album_rows()
+                   if not is_blocked(r[3] or r[2] or "") and not ((r[3] or r[2]) and r[1] and r[4]))
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    txt, m3u = (os.path.join(EXPORT_DIR, "missing-tags." + e) for e in ("txt", "m3u"))
+    with open(txt, "w") as f:
+        f.write("".join(p + "\n" for p in paths))
+    with open(m3u, "w") as f:
+        f.write("#EXTM3U\n" + "".join(p + "\n" for p in paths))
+    return {"count": len(paths), "dir": EXPORT_DIR, "txt": txt, "m3u": m3u}
+
+
 def report():
     rows = [r for r in library_index.album_rows()
             if not is_blocked(r[3] or r[2] or "")]

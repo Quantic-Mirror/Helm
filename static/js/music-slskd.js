@@ -154,6 +154,27 @@ async function loadAlbumFixes() {
   } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
 }
 
+// Export the Missing-tags files for MusicBrainz Picard, with how-to.
+async function exportForPicard() {
+  const box = document.getElementById('picard-help');
+  box.innerHTML = '<div class="svc-loading">Writing list…</div>';
+  try {
+    const r = await slskdApi('/api/audio/library/export-missing-tags', { method: 'POST', body: '{}' });
+    const cmd = `xargs -d '\\n' picard < ${r.txt}`;
+    box.innerHTML = `<div class="dup-group"><strong>${r.count} files written</strong> to <code>${escHtml(r.dir)}</code>
+      (<code>missing-tags.txt</code>, <code>missing-tags.m3u</code>). This is a snapshot: export again after tagging to see what is left.
+      <ol style="margin:8px 0 0 18px">
+        <li>Install Picard once on hyperion: <code>sudo pacman -S picard</code></li>
+        <li>Open the files in Picard: <code>${escHtml(cmd)}</code></li>
+        <li>Named tracks (<code>Hey Rosetta</code>, <code>James Taylor</code>…): select them in the left pane, click <b>Cluster</b>, then <b>Lookup</b>. Check the match on the right.</li>
+        <li>Files with no useful name (<code>CD track 01.wav</code>): select them and click <b>Scan</b> (AcoustID fingerprint).</li>
+        <li>Review the matches. Green means a match, yellow means a partial one. Click <b>Save</b> to write the tags into the files.</li>
+        <li>Back here, click <b>Refresh</b>. The library re-reads changed files within about 10 minutes.</li>
+      </ol>
+      <div class="slskd-hint">In Picard's Options → File naming, leave "Rename files" and "Move files" unticked so it only edits tags, not your folders.</div></div>`;
+  } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
+}
+
 // Duplicates: one card per recording, every copy listed, recommended keeper marked.
 function dupSection(x) {
   const card = g => `<div class="dup-group" data-tier="${g.tier}">
@@ -203,7 +224,7 @@ async function loadHealth(force) {
       + dupSection(d.duplicates)
       + sec('Unreadable files', d.unreadable, x => r(x.file, '', badQuery(x.file)).replace('</div>',
         `<button class="btn bad-redownload" data-file="${escHtml(x.file)}">Re-download</button></div>`), 'corrupt headers. Re-download fetches that one track and swaps it in; Soulseek lets you search by hand')
-      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'missing artist, title or album. Album-only gaps can be previewed below; fully untagged files need a tagger') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button></div><div id="album-fix-body"></div></details>')
+      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'missing artist, title or album. Album-only gaps can be previewed below; fully untagged files need a tagger') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button> <button class="btn" id="picard-export">Export list for Picard</button></div><div id="picard-help"></div><div id="album-fix-body"></div></details>')
       + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
       + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');
   } catch (e) {

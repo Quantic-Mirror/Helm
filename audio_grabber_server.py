@@ -439,6 +439,13 @@ class AudioHandler(BaseHTTPRequestHandler):
                 self.send_json(502, {"error": str(e)[:200]})
             return
 
+        if parsed.path == "/api/audio/library/export-missing-tags":
+            try:
+                self.send_json(200, library_health.export_missing_tags())
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
         if parsed.path == "/api/audio/library/trash":
             length = int(self.headers.get("Content-Length", 0))
             try:

@@ -767,6 +767,7 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 
 document.getElementById('health-body').addEventListener('click', async e => {
   if (e.target.id === 'album-fix-open') return loadAlbumFixes();
+  if (e.target.id === 'picard-export') return exportForPicard();
   if (e.target.id === 'album-fix-all') return document.querySelectorAll('.af-cb').forEach(c => c.checked = true);
   if (e.target.id === 'album-fix-apply') {
     const items = [...document.querySelectorAll('.af-cb:checked')].map(c => ({
