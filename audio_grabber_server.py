@@ -228,6 +228,7 @@ def get_video_info(video_id):
 sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
 import library_search
 import discovery
+import library_health
 
 
 # ── SOMAFM RADIO PLAYER CONTROL ──────────────────────────────────────────────
@@ -367,6 +368,23 @@ class AudioHandler(BaseHTTPRequestHandler):
             except KeyError:
                 self.send_json(404, {"error": "not a library artist"})
             except Exception as e:  # noqa: BLE001 - upstream APIs may be down
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
+        if parsed.path == "/api/audio/discovery/missing":
+            name = (parse_qs(parsed.query).get("artist") or [""])[0]
+            try:
+                self.send_json(200, discovery.missing(name))
+            except KeyError:
+                self.send_json(404, {"error": "not a library artist"})
+            except Exception as e:  # noqa: BLE001 - MusicBrainz may be down
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
+        if parsed.path == "/api/audio/library/health":
+            try:
+                self.send_json(200, library_health.report())
+            except Exception as e:  # noqa: BLE001
                 self.send_json(502, {"error": str(e)[:200]})
             return
 

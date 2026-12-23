@@ -97,6 +97,55 @@ async function showRelated(name) {
   }
 }
 
+// Discover: studio albums by this artist that aren't in the library.
+async function showMissing(name) {
+  const el = document.getElementById('discover-missing');
+  el.innerHTML = '<div class="svc-loading">Checking for missing albums…</div>';
+  try {
+    const d = await slskdApi('/api/audio/discovery/missing?artist=' + encodeURIComponent(name));
+    if (DISCOVER_SEL !== name) return;
+    el.innerHTML = `<div class="slskd-staged-head" style="margin-top:16px">Missing from your collection (${d.missing.length})</div>`
+      + (d.missing.length ? '<div class="bp-events-list">' + d.missing.map(a => `
+      <div class="bp-event-row">
+        <span class="bp-event-name"><a href="https://musicbrainz.org/release-group/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.title)}</a></span>
+        <span class="bp-event-message">${escHtml(a.year)}</span>
+        <button class="btn discover-search" data-name="${escHtml(d.artist + ' ' + a.title)}">Soulseek</button>
+      </div>`).join('') + '</div>'
+        : `<div class="svc-loading">${d.mbid ? 'You have every studio album MusicBrainz lists.' : 'No MusicBrainz match for this artist.'}</div>`);
+  } catch (e) {
+    if (DISCOVER_SEL === name) el.innerHTML = `<div class="svc-error">Missing-album lookup failed: ${escHtml(e.message)}</div>`;
+  }
+}
+
+// Library health: report from the tag index.
+let HEALTH_LOADED = false;
+async function loadHealth(force) {
+  if (HEALTH_LOADED && !force) return;
+  const st = document.getElementById('health-status'), body = document.getElementById('health-body');
+  st.className = 'svc-loading'; st.textContent = 'Analysing library…';
+  try {
+    const d = await slskdApi('/api/audio/library/health');
+    HEALTH_LOADED = true;
+    st.innerHTML = `${d.tracks.toLocaleString()} tracks <button class="btn" id="health-refresh" style="margin-left:8px">Refresh</button>`;
+    const sec = (title, x, row, hint) => `<details style="margin:8px 0"${x.count && x.count < 25 ? ' open' : ''}>
+      <summary><strong>${title}</strong> (${x.count})${hint ? ` <span class="slskd-hint">${hint}</span>` : ''}</summary>
+      <div class="bp-events-list">${x.items.map(row).join('') || '<div class="svc-loading">None.</div>'}
+      ${x.count > x.items.length ? `<div class="svc-loading">…and ${x.count - x.items.length} more</div>` : ''}</div></details>`;
+    const r = (a, b, search) => `<div class="bp-event-row"><span class="bp-event-name">${escHtml(a)}</span>
+      <span class="bp-event-message">${escHtml(b || '')}</span>${search ? `<button class="btn discover-search" data-name="${escHtml(search)}">Soulseek</button>` : ''}</div>`;
+    body.innerHTML =
+      sec('Low quality', d.low_quality, a => r(`${a.artist} — ${a.album}`, `${a.kbps} kbps, ${a.tracks} tr`, `${a.artist} ${a.album}`), `lossy albums under ${d.low_kbps} kbps`)
+      + sec('Incomplete albums', d.incomplete, a => r(`${a.artist} — ${a.album}`, `${a.have}/${a.of}, missing ${a.missing.join(', ')}`, `${a.artist} ${a.album}`))
+      + sec('Duplicates', d.duplicates, x => r(x.title, x.files.map(f => `${f.fmt} ${f.kbps}k`).join(' · ')), 'same artist and title, similar length')
+      + sec('Unreadable files', d.unreadable, x => r(x.file, ''), 'corrupt headers; re-download')
+      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')))
+      + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
+      + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');
+  } catch (e) {
+    st.className = 'svc-error'; st.textContent = 'Could not load health report: ' + e.message;
+  }
+}
+
 async function pollSlskdSearch() {
   const sid = SLSKD_SEARCH_ID;
   if (!sid) return;

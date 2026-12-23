@@ -27,13 +27,19 @@ _state = {"last": 0.0, "running": False, "error": ""}
 _SCHEMA = """CREATE TABLE IF NOT EXISTS tracks(
   path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
   title TEXT, artist TEXT, albumartist TEXT, album TEXT, date TEXT,
-  track TEXT, mbid TEXT, duration REAL)"""
+  track TEXT, mbid TEXT, duration REAL, bitrate INTEGER DEFAULT 0)"""
+_BAD = "CREATE TABLE IF NOT EXISTS bad(path TEXT PRIMARY KEY, err TEXT)"
 
 
 def _db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     c = sqlite3.connect(DB_PATH, timeout=30)
     c.execute(_SCHEMA)
+    c.execute(_BAD)
+    if "bitrate" not in [r[1] for r in c.execute("PRAGMA table_info(tracks)")]:
+        c.execute("ALTER TABLE tracks ADD COLUMN bitrate INTEGER DEFAULT 0")
+        c.execute("UPDATE tracks SET mtime=0")  # force one re-read to fill bitrate
+        c.commit()
     return c
 
 
@@ -57,6 +63,7 @@ def _read_tags(full):
         "date": _first(t, "date"), "track": _first(t, "tracknumber"),
         "mbid": mbid.split(";")[0].strip(),
         "duration": float(getattr(f.info, "length", 0) or 0),
+        "bitrate": int(getattr(f.info, "bitrate", 0) or 0),
     }
 
 
@@ -70,6 +77,7 @@ def refresh():
         c = _db()
         known = {p: (m, s) for p, m, s in c.execute("SELECT path, mtime, size FROM tracks")}
         import mutagen  # noqa: F401 -- fail loudly if missing, never cache blanks
+        known_bad = {r[0] for r in c.execute("SELECT path FROM bad")}
         seen, added, batch, failed = set(), 0, 0, 0
         for root, _dirs, files in os.walk(LIBRARY_DIR):
             for name in files:
@@ -86,15 +94,17 @@ def refresh():
                     continue
                 try:
                     tg = _read_tags(full)
-                except Exception:
+                except Exception as ex:
                     failed += 1
+                    c.execute("INSERT OR REPLACE INTO bad VALUES(?,?)", (rel, type(ex).__name__))
                     continue  # unreadable file: leave it out so a later scan retries
                 if tg is None:
                     continue
-                c.execute("INSERT OR REPLACE INTO tracks VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                c.execute("DELETE FROM bad WHERE path=?", (rel,))
+                c.execute("INSERT OR REPLACE INTO tracks VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                           (rel, st.st_mtime, st.st_size, tg["title"], tg["artist"],
                            tg["albumartist"], tg["album"], tg["date"], tg["track"],
-                           tg["mbid"], tg["duration"]))
+                           tg["mbid"], tg["duration"], tg["bitrate"]))
                 added += 1
                 batch += 1
                 if batch >= 500:
@@ -104,6 +114,7 @@ def refresh():
         # Only prune if the scan saw files; an unmounted drive must not wipe the cache.
         if seen:
             c.executemany("DELETE FROM tracks WHERE path=?", [(p,) for p in gone])
+            c.executemany("DELETE FROM bad WHERE path=?", [(p,) for p in known_bad - seen])
         else:
             gone = []
         c.commit()
@@ -176,6 +187,15 @@ def all_tracks():
     """MPD-style dicts (file, Title, Artist, Album, Time) for every track."""
     return [{"file": p, "Title": t, "Artist": a, "Album": al, "Time": str(d or 0)}
             for p, t, a, al, d in _rows("SELECT path,title,artist,album,duration FROM tracks")]
+
+
+def album_rows():
+    """Every track with the fields the health report needs."""
+    return _rows("SELECT path,title,artist,albumartist,album,date,track,mbid,duration,bitrate FROM tracks")
+
+
+def bad_files():
+    return [r[0] for r in _rows("SELECT path FROM bad ORDER BY path")]
 
 
 def count():

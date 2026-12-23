@@ -739,6 +739,7 @@ document.querySelectorAll('.music-tab-btn').forEach(btn => {
     // /api/releases can take ~80s the very first time (see helm_server.py).
     if (MUSIC_ACTIVE_TAB === 'releases') fetchReleases();
     if (MUSIC_ACTIVE_TAB === 'discover') loadDiscovery();
+    if (MUSIC_ACTIVE_TAB === 'health') loadHealth();
   };
 });
 
@@ -762,10 +763,29 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 };
 
 
+document.getElementById('health-body').addEventListener('click', e => {
+  const b = e.target.closest('.discover-search');
+  if (!b) return;
+  MUSIC_ACTIVE_TAB = 'soulseek';
+  updateMusicSectionChrome();
+  document.getElementById('slskd-search-input').value = b.dataset.name;
+  document.getElementById('btn-slskd-search').click();
+});
+document.getElementById('health-status').addEventListener('click', e => {
+  if (e.target.id === 'health-refresh') loadHealth(true);
+});
 document.getElementById('discover-filter').addEventListener('input', renderDiscoverArtists);
 document.getElementById('discover-artists').addEventListener('click', e => {
   const r = e.target.closest('.discover-artist');
-  if (r) showRelated(r.dataset.name);
+  if (r) { showRelated(r.dataset.name); showMissing(r.dataset.name); }
+});
+document.getElementById('discover-missing').addEventListener('click', e => {
+  const b = e.target.closest('.discover-search');
+  if (!b) return;
+  MUSIC_ACTIVE_TAB = 'soulseek';
+  updateMusicSectionChrome();
+  document.getElementById('slskd-search-input').value = b.dataset.name;
+  document.getElementById('btn-slskd-search').click();
 });
 document.getElementById('discover-list').addEventListener('click', e => {
   const b = e.target.closest('.discover-search');

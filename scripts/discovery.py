@@ -148,6 +148,60 @@ def related(name):
     return {"artist": name, "mbid": mbid, "related": out}
 
 
+def _album_key(title):
+    t = re.sub(r"[\(\[].*?[\)\]]", "", (title or "").replace("&", " and "))
+    t = re.sub(r"\b(deluxe|remaster(ed)?|expanded|edition|anniversary|bonus)\b.*$", "", t, flags=re.I)
+    return norm(t)
+
+
+def missing(name):
+    """Studio albums MusicBrainz lists for a library artist that aren't in the
+    library. -> {"artist","mbid","owned":n,"missing":[{"title","year","mbid"}]}"""
+    if is_blocked(name):
+        return {"artist": name, "mbid": "", "owned": 0, "missing": []}
+    lib = library_artists()
+    if name not in lib:
+        raise KeyError(name)
+    mbid = lib[name]["mbid"]
+    mb_cache = _load("mbids.json")
+    if not mbid:
+        key = norm(name)
+        if key not in mb_cache:
+            mb_cache[key] = resolve_mbid(name)
+            _save("mbids.json", mb_cache)
+        mbid = mb_cache[key]
+    if not mbid:
+        return {"artist": name, "mbid": "", "owned": 0, "missing": []}
+    cache = _load("albums.json")
+    ent = cache.get(mbid)
+    if not ent or time.time() - ent["at"] > SIMILAR_TTL:
+        groups, off = [], 0
+        while off < 300:
+            d = _get_json("https://musicbrainz.org/ws/2/release-group?fmt=json&limit=100&type=album"
+                          f"&artist={mbid}&offset={off}")
+            for g in d.get("release-groups", []):
+                if g.get("primary-type") == "Album" and not g.get("secondary-types"):
+                    groups.append({"title": g["title"], "year": (g.get("first-release-date") or "")[:4],
+                                   "mbid": g["id"]})
+            off += 100
+            if off >= d.get("release-group-count", 0):
+                break
+            time.sleep(1.1)
+        ent = cache[mbid] = {"at": time.time(), "albums": groups}
+        _save("albums.json", cache)
+    rows = library_index._rows(
+        "SELECT DISTINCT album FROM tracks WHERE COALESCE(NULLIF(albumartist,''), artist)=?", (name,))
+    have = {_album_key(a) for (a,) in rows if a}
+    miss = [g for g in ent["albums"] if _album_key(g["title"]) not in have]
+    seen, out = set(), []
+    for g in sorted(miss, key=lambda g: (g["year"] or "9999", g["title"])):
+        if _album_key(g["title"]) in seen:
+            continue
+        seen.add(_album_key(g["title"]))
+        out.append(g)
+    return {"artist": name, "mbid": mbid, "owned": len(have), "missing": out}
+
+
 if __name__ == "__main__":
     import sys
     r = related(sys.argv[1])

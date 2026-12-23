@@ -245,6 +245,7 @@
     <button class="music-tab-btn" data-music-section="releases">Releases</button>
     <button class="music-tab-btn" data-music-section="discover">Discover</button>
     <button class="music-tab-btn" data-music-section="soulseek">Soulseek</button>
+    <button class="music-tab-btn" data-music-section="health">Library health</button>
     <button class="music-tab-btn" data-music-section="favorites">Favorites</button>
   </div>
 
@@ -269,8 +270,15 @@
         <div id="discover-status" class="svc-loading">Pick an artist from your library.</div>
         <style>#discover-list a{color:var(--text);text-decoration:none;border-bottom:1px dotted var(--text-dim,var(--text))}#discover-list a:hover{color:var(--accent);border-bottom-color:var(--accent)}</style>
         <div id="discover-list"></div>
+        <div id="discover-missing"></div>
       </div>
     </div>
+  </div>
+
+  <!-- LIBRARY HEALTH: report built from the tag index -->
+  <div class="music-tab-panel" id="music-health-body">
+    <div id="health-status" class="svc-loading">Loading…</div>
+    <div id="health-body"></div>
   </div>
 
   <!-- SOULSEEK: queue a search via mail, then pick from the ranked results -->

@@ -148,7 +148,7 @@ let MUSIC_ACTIVE_TAB = 'favorites'; // which page-level tab is currently shown
 // later const there threw "Cannot access before initialization", which
 // aborted the rest of this top-level script — silently breaking every
 // .onclick wiring after that point, page-wide, not just on the Music tab).
-const MUSIC_SECTION_BODY_IDS = { releases: 'music-releases-body', discover: 'music-discover-body', soulseek: 'music-soulseek-body', favorites: 'music-favorites-panel' };
+const MUSIC_SECTION_BODY_IDS = { releases: 'music-releases-body', discover: 'music-discover-body', soulseek: 'music-soulseek-body', health: 'music-health-body', favorites: 'music-favorites-panel' };
 // Moved up from later in the file — applyTheme() now runs immediately after
 // load() at startup, and if the saved theme is already 'terminal' from a
 // previous session, it synchronously reaches loadTerminalBanner(), which
