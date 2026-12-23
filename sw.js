@@ -3,7 +3,7 @@
 // systemd has started python -m http.server). Network is always
 // preferred when available; this is just an offline fallback.
 
-const CACHE_NAME = 'helm-shell-v8'; // bumped: v2 had accumulated every API poll response for the entire time this profile has been in use — this forces the existing activate-handler cleanup below to wipe it and start clean
+const CACHE_NAME = 'helm-shell-v9'; // bumped: v2 had accumulated every API poll response for the entire time this profile has been in use — this forces the existing activate-handler cleanup below to wipe it and start clean
 const SHELL_FILES = [
   './',
   './index.html',
@@ -34,6 +34,9 @@ const SHELL_FILES = [
   './static/js/vault.js',
   './static/js/backup-config.js',
   './static/js/music-slskd.js',
+  './static/js/services.js',
+  './static/js/releases.js',
+  './static/js/init.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -52,7 +55,7 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-const SHELL_PATHNAMES = new Set(['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/static/css/helm.css', '/static/js/util.js', '/static/js/core.js', '/static/js/sunmoon.js', '/static/js/sysstats.js', '/static/js/mail.js', '/static/js/logs.js', '/static/js/theme.js', '/static/js/dhamma.js', '/static/js/bookmarks.js', '/static/js/todo.js', '/static/js/news.js', '/static/js/feeds.js', '/static/js/calendar.js', '/static/js/weather.js', '/static/js/clock-timer.js', '/static/js/daily-widgets.js', '/static/js/musicx.js', '/static/js/somafm.js', '/static/js/dashboard-layout.js', '/static/js/sync.js', '/static/js/vault.js', '/static/js/backup-config.js', '/static/js/music-slskd.js']);
+const SHELL_PATHNAMES = new Set(['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/static/css/helm.css', '/static/js/util.js', '/static/js/core.js', '/static/js/sunmoon.js', '/static/js/sysstats.js', '/static/js/mail.js', '/static/js/logs.js', '/static/js/theme.js', '/static/js/dhamma.js', '/static/js/bookmarks.js', '/static/js/todo.js', '/static/js/news.js', '/static/js/feeds.js', '/static/js/calendar.js', '/static/js/weather.js', '/static/js/clock-timer.js', '/static/js/daily-widgets.js', '/static/js/musicx.js', '/static/js/somafm.js', '/static/js/dashboard-layout.js', '/static/js/sync.js', '/static/js/vault.js', '/static/js/backup-config.js', '/static/js/music-slskd.js', '/static/js/services.js', '/static/js/releases.js', '/static/js/init.js']);
 
 self.addEventListener('fetch', (event) => {
   // Only cache the static app-shell files themselves. API endpoints
