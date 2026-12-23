@@ -175,6 +175,115 @@ def trash(files=None, safe=False):
     return {"moved": len(moved), "trash": dest_root}
 
 
+# ── album tag fixes ─────────────────────────────────────────────────────────
+_DISC = re.compile(r"^(disc|cd|disk)\s*\d+$", re.I)
+
+
+def _album_from_folder(folder, artist):
+    """Album name guessed from a folder path, or "" when the folder is not an album."""
+    parts = folder.split("/")
+    if len(parts) < 2:
+        return ""                                   # loose files in the library root
+    leaf = parts[-1]
+    if _DISC.match(leaf.strip()):
+        if len(parts) < 3:
+            return ""
+        leaf = parts[-2]
+    a = leaf.strip()
+    a = re.sub(r"^[\[(]\d{4}[\])]\s*[-.]?\s*", "", a)           # "[1991] Name" / "(1986) Name"
+    a = re.sub(r"^\d{4}\s*-\s+(?=\S)", "", a)                    # "1980 - Name"
+    a = re.sub(r"\s*[\[(]?\d{4}[\])]?\s*$", "", a) if re.search(r"[A-Za-z]", re.sub(r"\d{4}", "", a)) else a
+    a = re.sub(r"\s*-\s*$", "", a).replace("_", " ").strip()
+    m = re.match(r"^(.+?)\s+-\s+(.+)$", a)
+    if m and norm(m.group(1)) == norm(artist):
+        a = m.group(2).strip()
+    # the artist's own folder holds loose tracks, not an album
+    if not a or norm(a) == norm(artist) or norm(a) == norm(parts[0]):
+        return ""
+    return a
+
+
+def album_fixes():
+    """Folders whose files have artist and title but no album tag.
+
+    -> [{"folder", "album", "source": "siblings"|"folder", "files": [...]}]; folders with no
+    trustworthy album name are left out (they need a real tagger).
+    """
+    rows = [r for r in library_index.album_rows() if not is_blocked(r[3] or r[2] or "")]
+    by = defaultdict(list)
+    for r in rows:
+        by[_folder(r[0])].append(r)
+    out = []
+    for folder, rs in by.items():
+        todo = [r for r in rs if (r[3] or r[2]) and r[1] and not r[4]]
+        if not todo:
+            continue
+        albums = {r[4] for r in rs if r[4]}
+        artist = todo[0][3] or todo[0][2]
+        if len(albums) == 1 and "/" in folder:   # not loose files in an artist's root folder
+            album, source = next(iter(albums)), "siblings"
+        else:
+            album, source = _album_from_folder(folder, artist), "folder"
+        if not album:
+            continue
+        out.append({"folder": folder, "album": album, "source": source, "artist": artist,
+                    "files": sorted(r[0] for r in todo)})
+    out.sort(key=lambda x: (x["source"] != "siblings", x["folder"].lower()))
+    return out
+
+
+def apply_album_fixes(items):
+    """Write an album tag to files that have none. items: [{"folder", "album"}].
+
+    Only files the index lists as artist+title tagged and album-less, re-checked on disk, so
+    an existing tag is never overwritten. Every change is logged for undo.
+    -> {"written": n, "skipped": n}"""
+    import json
+    import time
+    todo = {x["folder"]: x for x in album_fixes()}
+    root = os.path.realpath(library_index.LIBRARY_DIR)
+    log_path = os.path.expanduser("~/.cache/helm/tag_fixes.jsonl")
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    written = skipped = 0
+    import mutagen
+    c = library_index._db()
+    try:
+        for it in items:
+            fx = todo.get(it.get("folder"))
+            album = (it.get("album") or "").strip()
+            if not fx or not album or len(album) > 200:
+                skipped += 1
+                continue
+            for rel in fx["files"]:
+                full = os.path.realpath(os.path.join(root, rel))
+                if not full.startswith(root + os.sep) or not os.path.isfile(full):
+                    skipped += 1
+                    continue
+                try:
+                    f = mutagen.File(full, easy=True)
+                    if f is None or f.tags is None or "album" not in getattr(f.tags, "valid_keys", {"album": 1}) \
+                            and not hasattr(f.tags, "__setitem__"):
+                        raise ValueError("unsupported")
+                    if f.tags.get("album"):
+                        skipped += 1
+                        continue
+                    f.tags["album"] = [album]
+                    f.save()
+                except Exception:  # noqa: BLE001 - format without easy tags, or read-only
+                    skipped += 1
+                    continue
+                st = os.stat(full)
+                c.execute("UPDATE tracks SET album=?, mtime=?, size=? WHERE path=?",
+                          (album, st.st_mtime, st.st_size, rel))
+                with open(log_path, "a") as lg:
+                    lg.write(json.dumps({"t": time.time(), "file": rel, "set_album": album}) + "\n")
+                written += 1
+        c.commit()
+    finally:
+        c.close()
+    return {"written": written, "skipped": skipped}
+
+
 def report():
     rows = [r for r in library_index.album_rows()
             if not is_blocked(r[3] or r[2] or "")]

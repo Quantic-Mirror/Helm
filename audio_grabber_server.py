@@ -388,6 +388,13 @@ class AudioHandler(BaseHTTPRequestHandler):
                 self.send_json(502, {"error": str(e)[:200]})
             return
 
+        if parsed.path == "/api/audio/library/album-fixes":
+            try:
+                self.send_json(200, {"fixes": library_health.album_fixes()})
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
         if parsed.path == "/api/audio/library":
             query = (parse_qs(parsed.query).get("q", [""])[0]).strip()[:200]
             if not query:
@@ -421,6 +428,16 @@ class AudioHandler(BaseHTTPRequestHandler):
         if not self._check_auth():
             return
         parsed = urlparse(self.path)
+
+        if parsed.path == "/api/audio/library/album-fixes":
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length)) if length else {}
+                items = [x for x in body.get("items", []) if isinstance(x, dict)]
+                self.send_json(200, library_health.apply_album_fixes(items))
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
 
         if parsed.path == "/api/audio/library/trash":
             length = int(self.headers.get("Content-Length", 0))

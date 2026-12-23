@@ -766,6 +766,20 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 
 
 document.getElementById('health-body').addEventListener('click', async e => {
+  if (e.target.id === 'album-fix-open') return loadAlbumFixes();
+  if (e.target.id === 'album-fix-all') return document.querySelectorAll('.af-cb').forEach(c => c.checked = true);
+  if (e.target.id === 'album-fix-apply') {
+    const items = [...document.querySelectorAll('.af-cb:checked')].map(c => ({
+      folder: c.dataset.folder, album: c.closest('label').querySelector('.af-name').value.trim() })).filter(i => i.album);
+    if (!items.length) return alert('Nothing checked.');
+    if (!confirm(`Write the album tag to files in ${items.length} folder(s)? Only files with an empty album tag change.`)) return;
+    try {
+      const r = await slskdApi('/api/audio/library/album-fixes', { method: 'POST', body: JSON.stringify({ items }) });
+      alert(`Tagged ${r.written} file(s); skipped ${r.skipped}.`);
+      loadHealth(true);
+    } catch (err) { alert('Could not write tags: ' + err.message); }
+    return;
+  }
   const rd = e.target.closest('.bad-redownload');
   if (rd) {
     rd.disabled = true; rd.textContent = 'Sending…';

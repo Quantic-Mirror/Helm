@@ -135,6 +135,25 @@ function badParts(file) {
   return { artist: parts[0].replace(/_/g, ' '), song: title, album };
 }
 
+// Album-tag fixes: preview per folder, editable name, nothing written until Apply.
+async function loadAlbumFixes() {
+  const box = document.getElementById('album-fix-body');
+  box.innerHTML = '<div class="svc-loading">Working out album names…</div>';
+  try {
+    const { fixes } = await slskdApi('/api/audio/library/album-fixes');
+    if (!fixes.length) { box.innerHTML = '<div class="svc-loading">Nothing to fix automatically.</div>'; return; }
+    const n = fixes.reduce((a, f) => a + f.files.length, 0);
+    box.innerHTML = `<div class="slskd-hint">${fixes.length} folders, ${n} files. Only an empty album tag is filled; existing tags are never changed. Names taken from sibling files are pre-checked; names guessed from the folder are not, so check them and edit the name if needed.</div>
+      <div class="dup-bar"><button class="btn" id="album-fix-apply">Write checked</button>
+      <button class="btn" id="album-fix-all">Check all</button></div>
+      ${fixes.map(f => `<label class="dup-group dup-file" style="display:flex">
+        <input type="checkbox" class="af-cb"${f.source === 'siblings' ? ' checked' : ''} data-folder="${escHtml(f.folder)}">
+        <span>${f.files.length} file${f.files.length > 1 ? 's' : ''} · ${f.source === 'siblings' ? 'from sibling files' : 'from folder name'}</span>
+        <input type="text" class="af-name" value="${escHtml(f.album)}" style="min-width:200px">
+        <span class="dup-path" title="${escHtml(f.folder)}">${escHtml(f.folder)}</span></label>`).join('')}`;
+  } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
+}
+
 // Duplicates: one card per recording, every copy listed, recommended keeper marked.
 function dupSection(x) {
   const card = g => `<div class="dup-group" data-tier="${g.tier}">
@@ -184,7 +203,7 @@ async function loadHealth(force) {
       + dupSection(d.duplicates)
       + sec('Unreadable files', d.unreadable, x => r(x.file, '', badQuery(x.file)).replace('</div>',
         `<button class="btn bad-redownload" data-file="${escHtml(x.file)}">Re-download</button></div>`), 'corrupt headers. Re-download fetches that one track and swaps it in; Soulseek lets you search by hand')
-      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')))
+      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'most are a missing album tag') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button></div><div id="album-fix-body"></div></details>')
       + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
       + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');
   } catch (e) {
