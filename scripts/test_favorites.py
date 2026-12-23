@@ -12,7 +12,11 @@ import subprocess
 import sys
 import tempfile
 
-HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "index.html"), encoding="utf-8").read()
+_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+_PAGE = open(os.path.join(_ROOT, "index.html"), encoding="utf-8").read()
+# App JS lives in static/js/*.js; concatenate in <script src> order.
+HTML = "\n".join(open(os.path.join(_ROOT, f), encoding="utf-8").read()
+                 for f in re.findall(r'<script src="(static/js/[^"]+)"', _PAGE))
 
 
 def block(start_pat, kind):

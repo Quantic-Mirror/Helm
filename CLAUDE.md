@@ -1,9 +1,10 @@
 # Helm
 
-Self-hosted personal dashboard. Single-file frontend (`index.html`) served by a
+Self-hosted personal dashboard. Frontend is `index.html` (markup only) plus
+plain scripts in `static/js/` and `static/css/helm.css`, served by a
 stdlib-only Python backend (`helm_server.py`), plus a few small standalone
-Python helper services. No build step, no framework, no npm/pip dependency
-chain for the core app.
+Python helper services. No build step, no framework, no bundler, no npm/pip
+dependency chain for the core app.
 
 > This file is tracked in git (the repo is public). Do not put secrets here —
 > tokens and keys live in `STATE_DIR` (`*_token.txt`, `cert.pem`/`key.pem`),
@@ -46,9 +47,86 @@ chain for the core app.
   Hermes backend on popcorn over an SSH tunnel instead. Do not add a Hermes tab
   or re-embed hermes-webui; use the desktop app for agent interactions.
 
-## Frontend: the TDZ bug pattern (`index.html`)
+## Where things are (read this first)
 
-The whole app is one `<script>` block (~6000 lines) with top-level `function
+**Do not read `index.html` or the whole of `static/js/` to find something.**
+Pick the file from the tables below and read only that. `index.html` is ~600
+lines of markup (tab nav, page `<div>`s, modals) followed by one `<script src>`
+per file. There is no inline JavaScript left in it.
+
+### Frontend files (`static/js/`) — plain scripts, one shared global scope
+
+No ES modules, no imports. Every file sees every other file's top-level names,
+and the load order in `index.html` is the dependency order.
+
+| File | What's in it |
+|---|---|
+| `util.js` | tiny helpers: `uid`, `escHtml`, `jsStr`, `sanitizeFragment`, `toast`, `faviconUrl` |
+| `core.js` | **app state**: `state`, `save()`, `afterStateSwap()`, profiles, `TAB_FRAMES`, the early-globals block |
+| `sync.js` | multi-device sync, `load()`, `render()`, `renderDashboard()`, polling |
+| `theme.js` | themes, `applyTheme`, terminal banner |
+| `bookmarks.js` | bookmark modals, SearXNG / Hister overlays |
+| `dashboard-layout.js` | bookmark cards/columns rendering, drag-and-drop, widget grid layout |
+| `feeds.js` | **YouTube** tab (channels, feed fetch, channel drag) |
+| `news.js` | **News** tab + reader view (RSS/Atom parsing) |
+| `calendar.js` | **Calendar** tab, events, reminders |
+| `dhamma.js` | **Dhamma** tab (verse of the day, list) |
+| `logs.js` | **Logs** tab (polls `/api/logs`) |
+| `services.js` | **Services** tab, Tailscale/network info, notes widget |
+| `releases.js` | new-music releases list (save / dismiss) |
+| `musicx.js` | MusicXplorer (artist/album tracking, YouTube link import) |
+| `somafm.js` | SomaFM radio player widget |
+| `music-slskd.js` | Soulseek (slskd) search/download UI, library search, discovery |
+| `vault.js` | password-vault widget (talks to `/api/vault/*`) |
+| `backup-config.js` | backups modal, config export/import, encrypted config |
+| `weather.js`, `clock-timer.js`, `sunmoon.js`, `sysstats.js`, `todo.js`, `daily-widgets.js`, `mail.js` | one dashboard widget each (`daily-widgets.js` = on-this-day, random wiki, quote, comics; `mail.js` = unread-mail favicon/title indicator) |
+| `init.js` | **startup wiring, loaded last**: `switchTab()`, `initConfig`, every `getElementById(...).onclick = ...`, the first `load()` call and initial tab |
+
+Tabs `hister`, `leafwiki`, `journal`, `reader` are iframes — see `TAB_FRAMES`
+in `core.js` and `loadTabFrame()`; there's no per-tab JS file for them.
+
+### Backend / other
+
+- `helm_server.py` — the whole HTTP API (`/api/*`), stdlib only, `# ── NAME ──`
+  banners per area. `MONITORED_SERVICES` drives the Services/Logs pages.
+- `vault_server.py` / `vault_api.py` — pass/gpg vault (runs on hyperion).
+- `audio_grabber*.py` — yt-dlp audio grabber (runs on hyperion).
+- `helm_tls_proxy.py` — generic TLS + iframe-header proxy for Wiki/Journal/etc.
+- `scripts/` — cron/timer jobs, digests, slskd tooling, and the tests below.
+- `sw.js` — service worker; precaches the app shell (see rule 3 below).
+
+### Rules for editing the frontend
+
+1. **Shared global scope.** Before adding a top-level `let`/`const`/`function`,
+   `grep -rn "name" static/js/` — a duplicate top-level `let`/`const` in another
+   file is a SyntaxError that breaks the *whole page*.
+2. **Load order matters.** Code that runs at load time (not just function
+   definitions) belongs in `init.js`. Do not reorder the `<script>` tags or the
+   statements in `init.js`. State that a function reads before its own file has
+   loaded goes in `core.js`'s early-globals block (see the TDZ section).
+3. **Adding a new JS file needs three edits**: a `<script src>` line in
+   `index.html` (before `init.js`), the path in the precache list in `sw.js`
+   (there are two lists in it), and bump the cache name (`helm-shell-vN`) in
+   `sw.js`. Skip the last two and devices with the service worker installed
+   serve stale or missing files. Editing an *existing* JS file also needs the
+   `sw.js` version bump to reach installed clients.
+4. **Don't create modules or add a bundler.** The no-build-step design is
+   deliberate (see "Prefer lightweight/stdlib").
+5. **Deploy**: commit, `git push`, then on the VPS `cd ~/helm && git pull &&
+   docker compose build helm && docker compose up -d helm`.
+
+### Tests
+
+- `python3 scripts/test_tabs.py` and `python3 scripts/test_favorites.py` — both
+  concatenate `static/js/*.js` in `<script>` order and run extracted functions
+  under node. Run them after touching tabs, `switchTab`, or the Favorites code.
+- `scripts/code_audit.py` check 8 (TDZ advisory) greps `index.html` diffs and so
+  no longer sees script changes; it is advisory only.
+
+## Frontend: the TDZ bug pattern (`static/js/*.js`)
+
+The app's scripts (formerly one ~6000-line inline block, now `static/js/*.js`
+loaded in order, all sharing one global scope) have top-level `function
 render*()` definitions and top-level `let`/`const` state. Function
 declarations are hoisted, so a `render*()` defined later in the file can
 still be *called* early — but the `const`/`let` variables it closes over are
@@ -59,10 +137,8 @@ a tab immediately), it throws a ReferenceError even though the same code
 worked fine when it only ever ran from a later user click.
 
 **Fix pattern already established in this file**: move the declaration up
-into the early declarations block near the top of the script (around
-index.html:3630–3760 as of this writing — the block has grown over time, so
-search for `TAGS`/`COL_COLORS`/`let state` to relocate it rather than trusting
-this line range verbatim), *before* any code that might synchronously reach it
+into the early declarations block at the top of `static/js/core.js` (search
+for `TAGS`/`COL_COLORS`/`let state` to find it), *before* any code that might synchronously reach it
 during startup. Leave a comment at the old spot and the new spot explaining
 why, e.g.:
 
@@ -286,7 +362,7 @@ syncs across devices and rides in backups and Load Config with the rest of
   restore and import re-apply it. Its constants are declared in the early-globals
   block for the same TDZ reason as `currentTab`.
 - `VALID_TABS` is derived from `#tab-nav`. **Adding a tab** needs only: the nav
-  link, the page `<div>`, a `show(...)` line and a `titles` entry in `switchTab()`;
+  link and page `<div>` in `index.html`, a `show(...)` line and a `titles` entry in `switchTab()` (in `init.js`);
   it then appears in the Tabs menu automatically. If it should start hidden on a
   fresh install, add it to `DEFAULT_HIDDEN_TABS`.
 - `python3 scripts/test_tabs.py` checks that every nav tab is wired, the startup

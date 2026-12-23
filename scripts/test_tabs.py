@@ -16,7 +16,15 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HTML = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+ROOT = os.path.join(HERE, "..")
+PAGE = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
+# The app script is split across static/js/*.js (plain scripts sharing one global
+# scope). Concatenate them in <script src> order so source-position checks
+# (e.g. "declared before load() runs") mean what they did for the old inline block.
+HTML = "\n".join(
+    open(os.path.join(ROOT, f), encoding="utf-8").read()
+    for f in re.findall(r'<script src="(static/js/[^"]+)"', PAGE)
+)
 FAILS = []
 
 
@@ -48,7 +56,7 @@ def const_source(name):
     return HTML[m.start():end]
 
 
-nav = re.search(r'<nav id="tab-nav">(.*?)</nav>', HTML, re.S).group(1)
+nav = re.search(r'<nav id="tab-nav">(.*?)</nav>', PAGE, re.S).group(1)
 TABS = re.findall(r'data-tab="([a-z]+)"', nav)
 switch = func_source("switchTab")
 
