@@ -768,6 +768,22 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 document.getElementById('health-body').addEventListener('click', async e => {
   if (e.target.id === 'album-fix-open') return loadAlbumFixes();
   if (e.target.id === 'picard-export') return exportForPicard();
+  if (e.target.id === 'date-fix-open') return loadDateFixes();
+  if (e.target.id === 'nodate-export') return exportNoDate();
+  if (e.target.id === 'date-fix-all') return document.querySelectorAll('.df-cb').forEach(c => c.checked = true);
+  if (e.target.id === 'date-fix-apply') {
+    const items = [...document.querySelectorAll('.df-cb:checked')].map(c => ({
+      folder: c.dataset.folder, value: c.closest('label').querySelector('.df-val').value.trim() }))
+      .filter(i => /^(19|20)\d{2}$/.test(i.value));
+    if (!items.length) return alert('Nothing checked, or a year is not four digits.');
+    if (!confirm(`Write the date to files in ${items.length} folder(s)? Only files with an empty date tag change.`)) return;
+    try {
+      const r = await slskdApi('/api/audio/library/date-fixes', { method: 'POST', body: JSON.stringify({ items }) });
+      alert(`Dated ${r.written} file(s); skipped ${r.skipped}.`);
+      loadHealth(true);
+    } catch (err) { alert('Could not write dates: ' + err.message); }
+    return;
+  }
   if (e.target.id === 'album-fix-all') return document.querySelectorAll('.af-cb').forEach(c => c.checked = true);
   if (e.target.id === 'album-fix-apply') {
     const items = [...document.querySelectorAll('.af-cb:checked')].map(c => ({

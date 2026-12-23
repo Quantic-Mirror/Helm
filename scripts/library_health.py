@@ -231,26 +231,25 @@ def album_fixes():
     return out
 
 
-def apply_album_fixes(items):
-    """Write an album tag to files that have none. items: [{"folder", "album"}].
+def _apply_tag_fixes(field, proposals, items):
+    """Write `field` ("album" or "date") to files that have none. items: [{"folder","value"}].
 
-    Only files the index lists as artist+title tagged and album-less, re-checked on disk, so
-    an existing tag is never overwritten. Every change is logged for undo.
-    -> {"written": n, "skipped": n}"""
+    Only files the proposals list, re-checked on disk, so an existing tag is never
+    overwritten. Every change is logged for undo. -> {"written": n, "skipped": n}"""
     import json
     import time
-    todo = {x["folder"]: x for x in album_fixes()}
+    import mutagen
+    todo = {x["folder"]: x for x in proposals}
     root = os.path.realpath(library_index.LIBRARY_DIR)
     log_path = os.path.expanduser("~/.cache/helm/tag_fixes.jsonl")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     written = skipped = 0
-    import mutagen
     c = library_index._db()
     try:
         for it in items:
             fx = todo.get(it.get("folder"))
-            album = (it.get("album") or "").strip()
-            if not fx or not album or len(album) > 200:
+            value = (it.get("value") or it.get("album") or "").strip()
+            if not fx or not value or len(value) > 200:
                 skipped += 1
                 continue
             for rel in fx["files"]:
@@ -260,27 +259,90 @@ def apply_album_fixes(items):
                     continue
                 try:
                     f = mutagen.File(full, easy=True)
-                    if f is None or f.tags is None or "album" not in getattr(f.tags, "valid_keys", {"album": 1}) \
-                            and not hasattr(f.tags, "__setitem__"):
+                    if f is None or f.tags is None:
                         raise ValueError("unsupported")
-                    if f.tags.get("album"):
+                    if f.tags.get(field):
                         skipped += 1
                         continue
-                    f.tags["album"] = [album]
+                    f.tags[field] = [value]
                     f.save()
                 except Exception:  # noqa: BLE001 - format without easy tags, or read-only
                     skipped += 1
                     continue
                 st = os.stat(full)
-                c.execute("UPDATE tracks SET album=?, mtime=?, size=? WHERE path=?",
-                          (album, st.st_mtime, st.st_size, rel))
+                c.execute(f"UPDATE tracks SET {field}=?, mtime=?, size=? WHERE path=?",
+                          (value, st.st_mtime, st.st_size, rel))
                 with open(log_path, "a") as lg:
-                    lg.write(json.dumps({"t": time.time(), "file": rel, "set_album": album}) + "\n")
+                    lg.write(json.dumps({"t": time.time(), "file": rel, "set_" + field: value}) + "\n")
                 written += 1
         c.commit()
     finally:
         c.close()
     return {"written": written, "skipped": skipped}
+
+
+def apply_album_fixes(items):
+    return _apply_tag_fixes("album", album_fixes(), items)
+
+
+_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+
+
+def _year_from_folder(folder):
+    """A four-digit year from an album folder name, or "" when absent or ambiguous."""
+    parts = folder.split("/")
+    if len(parts) < 2:
+        return ""
+    leaf = parts[-1]
+    if _DISC.match(leaf.strip()) and len(parts) >= 3:
+        leaf = parts[-2]
+    years = set(_YEAR.findall(leaf))
+    # "Rush [1974-2012]" style ranges and multi-year names are not one release year
+    if len(years) != 1 or re.search(r"(?:19|20)\d{2}\s*[-–]\s*(?:19|20)?\d{2}", leaf):
+        return ""
+    y = next(iter(years))
+    # a bare leading number like "1984 Alchemy" is more likely a title than a year; ask
+    return y if re.search(r"[\[(]" + y + r"[\])]|^" + y + r"\s*-|\s" + y + r"\s*$|-\s*" + y, leaf) else ""
+
+
+def date_fixes():
+    """Folders where no file has a date tag but the folder name carries one year."""
+    rows = [r for r in library_index.album_rows() if not is_blocked(r[3] or r[2] or "")]
+    by = defaultdict(list)
+    for r in rows:
+        by[_folder(r[0])].append(r)
+    out = []
+    for folder, rs in by.items():
+        if any(r[5] for r in rs) or not any(r[4] for r in rs):
+            continue
+        year = _year_from_folder(folder)
+        if not year:
+            continue
+        out.append({"folder": folder, "album": next(r[4] for r in rs if r[4]), "value": year,
+                    "artist": rs[0][3] or rs[0][2], "files": sorted(r[0] for r in rs)})
+    out.sort(key=lambda x: x["folder"].lower())
+    return out
+
+
+def apply_date_fixes(items):
+    return _apply_tag_fixes("date", date_fixes(), items)
+
+
+def export_nodate_folders():
+    """Folders of albums with no date and no folder year, for Picard or beets."""
+    root = library_index.LIBRARY_DIR
+    by = defaultdict(list)
+    for r in library_index.album_rows():
+        if not is_blocked(r[3] or r[2] or ""):
+            by[_folder(r[0])].append(r)
+    have = {x["folder"] for x in date_fixes()}
+    folders = sorted(os.path.join(root, f) for f, rs in by.items()
+                     if f and f not in have and any(r[4] for r in rs) and not any(r[5] for r in rs))
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    txt = os.path.join(EXPORT_DIR, "no-date-folders.txt")
+    with open(txt, "w") as f:
+        f.write("".join(p + "\n" for p in folders))
+    return {"count": len(folders), "dir": EXPORT_DIR, "txt": txt}
 
 
 EXPORT_DIR = os.path.expanduser(os.environ.get("TAGGING_EXPORT_DIR", "~/Music-tagging"))

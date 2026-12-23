@@ -175,6 +175,43 @@ async function exportForPicard() {
   } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
 }
 
+// Dates: a year in the folder name, previewed per folder before anything is written.
+async function loadDateFixes() {
+  const box = document.getElementById('date-fix-body');
+  box.innerHTML = '<div class="svc-loading">Looking for years in folder names…</div>';
+  try {
+    const { fixes } = await slskdApi('/api/audio/library/date-fixes');
+    if (!fixes.length) { box.innerHTML = '<div class="svc-loading">No folder names with a usable year.</div>'; return; }
+    box.innerHTML = `<div class="slskd-hint">${fixes.length} folders. Only albums where no file has a date are listed, and only an empty date tag is written. Check the year; edit it if the folder name is misleading.</div>
+      <div class="dup-bar"><button class="btn" id="date-fix-apply">Write checked</button> <button class="btn" id="date-fix-all">Check all</button></div>
+      ${fixes.map(f => `<label class="dup-group dup-file" style="display:flex">
+        <input type="checkbox" class="df-cb" checked data-folder="${escHtml(f.folder)}">
+        <span>${f.files.length} file${f.files.length > 1 ? 's' : ''}</span>
+        <input type="text" class="df-val" value="${escHtml(f.value)}" size="5">
+        <span>${escHtml(f.artist)} — ${escHtml(f.album)}</span>
+        <span class="dup-path" title="${escHtml(f.folder)}">${escHtml(f.folder)}</span></label>`).join('')}`;
+  } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
+}
+
+async function exportNoDate() {
+  const box = document.getElementById('date-fix-body');
+  box.innerHTML = '<div class="svc-loading">Writing list…</div>';
+  try {
+    const r = await slskdApi('/api/audio/library/export-nodate', { method: 'POST', body: '{}' });
+    const nl = '\\n';
+    const beet = `xargs -d '${nl}' -a ${r.txt} -n1 beet -c ~/repos/Helm/scripts/beets-retag.yaml -l ~/.cache/helm/beets-retag.db -d /mnt/SharedStuff/Music import`;
+    const pic = `xargs -d '${nl}' -a ${r.txt} picard`;
+    box.innerHTML = `<div class="dup-group"><strong>${r.count} album folders</strong> written to <code>${escHtml(r.txt)}</code>
+      (albums with no date and no year in the folder name). A snapshot: export again to see what is left.
+      <div style="margin-top:8px"><b>Option 1: beets (bulk, hands-off).</b> Retags in place, never moves or renames, and only accepts a very close MusicBrainz match; everything else is skipped untouched:</div>
+      <pre style="white-space:pre-wrap">${escHtml(beet)}</pre>
+      <div>Run it once, then export again here: the albums beets matched drop off the list. What it skipped is in <code>~/.cache/helm/beets-retag.log</code>.</div>
+      <div style="margin-top:8px"><b>Option 2: Picard (manual, for what beets skipped).</b></div>
+      <pre style="white-space:pre-wrap">${escHtml(pic)}</pre>
+      <div>Select an album, <b>Cluster</b>, <b>Lookup</b>, check the match, <b>Save</b>. In Options → File naming leave rename/move unticked.</div></div>`;
+  } catch (e) { box.innerHTML = `<div class="svc-error">${escHtml(e.message)}</div>`; }
+}
+
 // Duplicates: one card per recording, every copy listed, recommended keeper marked.
 function dupSection(x) {
   const card = g => `<div class="dup-group" data-tier="${g.tier}">
@@ -225,7 +262,8 @@ async function loadHealth(force) {
       + sec('Unreadable files', d.unreadable, x => r(x.file, '', badQuery(x.file)).replace('</div>',
         `<button class="btn bad-redownload" data-file="${escHtml(x.file)}">Re-download</button></div>`), 'corrupt headers. Re-download fetches that one track and swaps it in; Soulseek lets you search by hand')
       + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'missing artist, title or album. Album-only gaps can be previewed below; fully untagged files need a tagger') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button> <button class="btn" id="picard-export">Export list for Picard</button></div><div id="picard-help"></div><div id="album-fix-body"></div></details>')
-      + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
+      + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''), 'compilations count once per artist, so this is higher than the folder count')
+        .replace('</details>', `<div class="dup-bar"><button class="btn" id="date-fix-open">Preview dates from folder names…</button> <button class="btn" id="nodate-export">Export the rest for Picard / beets</button></div><div id="date-fix-body"></div></details>`)
       + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');
   } catch (e) {
     st.className = 'svc-error'; st.textContent = 'Could not load health report: ' + e.message;

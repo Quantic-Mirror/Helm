@@ -395,6 +395,13 @@ class AudioHandler(BaseHTTPRequestHandler):
                 self.send_json(502, {"error": str(e)[:200]})
             return
 
+        if parsed.path == "/api/audio/library/date-fixes":
+            try:
+                self.send_json(200, {"fixes": library_health.date_fixes()})
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
         if parsed.path == "/api/audio/library":
             query = (parse_qs(parsed.query).get("q", [""])[0]).strip()[:200]
             if not query:
@@ -435,6 +442,23 @@ class AudioHandler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length)) if length else {}
                 items = [x for x in body.get("items", []) if isinstance(x, dict)]
                 self.send_json(200, library_health.apply_album_fixes(items))
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
+        if parsed.path == "/api/audio/library/date-fixes":
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length)) if length else {}
+                items = [x for x in body.get("items", []) if isinstance(x, dict)]
+                self.send_json(200, library_health.apply_date_fixes(items))
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
+
+        if parsed.path == "/api/audio/library/export-nodate":
+            try:
+                self.send_json(200, library_health.export_nodate_folders())
             except Exception as e:  # noqa: BLE001
                 self.send_json(502, {"error": str(e)[:200]})
             return

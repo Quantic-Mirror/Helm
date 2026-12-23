@@ -1,0 +1,29 @@
+# Beets config for fixing tags IN PLACE on albums already in the library.
+# Nothing is moved, renamed or copied; only tags are written. Use it for the Library Health
+# "no date" albums:
+#
+#   beet -c ~/repos/Helm/scripts/beets-retag.yaml -l ~/.cache/helm/beets-retag.db \
+#        -d /mnt/SharedStuff/Music import /mnt/SharedStuff/Music/Artist/Album
+#
+# Quiet mode with a strict threshold: an album is only retagged when beets is very sure of
+# the MusicBrainz release; anything weaker is skipped and left untouched.
+# The database is separate from the Soulseek ingest's, so the two never interfere.
+
+plugins: [musicbrainz]
+
+import:
+  copy: no
+  move: no
+  write: yes
+  quiet: yes
+  quiet_fallback: skip
+  timid: no
+  incremental: no
+  resume: no
+  log: ~/.cache/helm/beets-retag.log
+
+match:
+  strong_rec_thresh: 0.04
+  max_rec:
+    missing_tracks: medium     # an album with missing tracks is never auto-accepted
+    unmatched_tracks: medium
