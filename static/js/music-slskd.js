@@ -104,7 +104,7 @@ async function showMissing(name) {
   try {
     const d = await slskdApi('/api/audio/discovery/missing?artist=' + encodeURIComponent(name));
     if (DISCOVER_SEL !== name) return;
-    el.innerHTML = `<div class="slskd-staged-head" style="margin-top:16px">Missing from your collection (${d.missing.length})</div>`
+    el.innerHTML = `<div class="slskd-staged-head">Missing from your collection (${d.missing.length})</div>`
       + (d.missing.length ? '<div class="bp-events-list">' + d.missing.map(a => `
       <div class="bp-event-row">
         <span class="bp-event-name"><a href="https://musicbrainz.org/release-group/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.title)}</a></span>
