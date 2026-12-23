@@ -3092,3 +3092,9 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
   #reader-pane { width: 100%; }
   #reader-body { padding: 24px 20px 60px; }
 }
+
+.dup-bar { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+.dup-group { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 8px; font-size: 13px; }
+.dup-file { display: flex; gap: 10px; align-items: center; padding: 2px 0; color: var(--text-muted); flex-wrap: wrap; }
+.dup-keep { color: var(--text); font-weight: 600; }
+.dup-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }

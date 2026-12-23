@@ -38,6 +38,143 @@ def _num(track):
     return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
 
 
+def _album_info(albums):
+    """akey -> {complete, lossless, kbps}. complete = 3+ tracks with no numbering gap."""
+    info = {}
+    for key, tr in albums.items():
+        nums = sorted({_num(t)[0] for _p, t, _d, _b in tr if _num(t)[0]})
+        total = max((_num(t)[1] for _p, t, _d, _b in tr), default=0)
+        expect = (total or nums[-1]) if nums else 0
+        gap = bool(nums) and any(n not in nums for n in range(1, expect + 1))
+        brs = [b // 1000 for _p, _t, _d, b in tr if b]
+        info[key] = {"complete": len(tr) >= 3 and not gap,
+                     "lossless": all(_ext(p) in LOSSLESS for p, _t, _d, _b in tr),
+                     "kbps": round(sum(brs) / len(brs)) if brs else 0, "n": len(tr)}
+    return info
+
+
+def _rank(f, info):
+    """(lossless, kbps). Whole-album figures when the file sits in a real album, so every
+    track of one folder ranks the same and a duplicate album never splits across copies."""
+    a = info.get(f["akey"])
+    if a and a["n"] >= 3:
+        return (int(a["lossless"]), a["kbps"])
+    return (int(_ext(f["file"]) in LOSSLESS), f["br"] // 1000)
+
+
+def _clusters(files):
+    """Split a same-title group into runs whose lengths are within 3s of each other."""
+    fs = sorted((f for f in files if f["dur"]), key=lambda f: f["dur"])
+    out, cur = [], []
+    for f in fs:
+        if cur and f["dur"] - cur[-1]["dur"] > 3:
+            out.append(cur)
+            cur = []
+        cur.append(f)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _duplicates(dup, albums):
+    """Same recording on 2+ files in different places, each group with a recommended keeper.
+
+    safe    the keeper is in a complete album (or is clearly the best of loose files) and no
+            other copy is better quality or sits in a different complete album
+    review  anything a person should decide: same song on two complete albums, a better
+            copy outside the complete album, or titles that differ (live/remix tags)
+    Same-folder variants (stereo/mono) and different tracks of one album are not duplicates.
+    """
+    info = _album_info(albums)
+    out = []
+    for (_a, _t), v in dup.items():
+        if len(v) < 2 or not norm(_t):
+            continue
+        for grp in _clusters(v):
+            if len(grp) < 2 or len({f["akey"][0] for f in grp}) < 2:
+                continue  # one folder: variants, not duplicates
+            by_album = defaultdict(set)
+            for f in grp:
+                by_album[(norm(f["artist"]), norm(f["album"]))].add(f["track"])
+            if any(len(t) > 1 for t in by_album.values()):
+                continue  # different tracks of one album sharing a title
+            for f in grp:
+                f["complete"] = bool(info.get(f["akey"], {}).get("complete"))
+                f["rank"] = _rank(f, info)
+            grp.sort(key=lambda f: (not f["complete"], -f["rank"][0], -f["rank"][1],
+                                    bool(not f["date"]), len(f["akey"][0]), f["akey"][0], f["file"]))
+            keep, rest = grp[0], grp[1:]
+            same_title = len({norm(f["title"]) for f in grp}) == 1
+            safe = same_title
+            for f in rest:
+                if f["complete"]:
+                    same_album = (norm(f["album"]), norm(f["artist"])) == (norm(keep["album"]), norm(keep["artist"]))
+                    safe = safe and same_album and keep["rank"] >= f["rank"]
+                else:
+                    safe = safe and (keep["rank"] >= f["rank"] if keep["complete"] else keep["rank"] > f["rank"])
+            out.append({"artist": keep["artist"], "title": keep["title"],
+                        "tier": "safe" if safe else "review",
+                        "files": [{"file": f["file"], "kbps": f["br"] // 1000, "fmt": _ext(f["file"])[1:],
+                                   "album": f["album"], "folder": f["akey"][0], "complete": f["complete"],
+                                   "keep": f is keep} for f in grp]})
+    out.sort(key=lambda d: (d["tier"] != "safe", d["artist"].lower(), d["title"].lower()))
+    return out
+
+
+def duplicate_groups():
+    """Full (uncapped) duplicate list; the trash endpoint validates against this."""
+    rows = [r for r in library_index.album_rows() if not is_blocked(r[3] or r[2] or "")]
+    dup, albums = defaultdict(list), defaultdict(list)
+    for path, title, artist, aa, album, date, track, _m, dur, br in rows:
+        who = aa or artist
+        albums[(_folder(path), who or "?", album or "?")].append((path, track, date, br))
+        if who and title:
+            dup[(norm(who), norm(re.sub(r"\(.*?\)|\[.*?\]", "", title)))].append(
+                {"file": path, "br": br or 0, "dur": dur or 0, "title": title, "artist": who,
+                 "album": album or "", "track": _num(track)[0], "date": date or "",
+                 "akey": (_folder(path), who or "?", album or "?")})
+    return _duplicates(dup, albums)
+
+
+def trash(files=None, safe=False):
+    """Move duplicate copies into <library>/.helm-trash/<date>/ (original layout kept).
+
+    Only files that are currently part of a duplicate group, and never the last copy of one.
+    -> {"moved": n, "trash": dir}. Raises ValueError on a refused request."""
+    import datetime
+    import shutil
+    groups = duplicate_groups()
+    if safe:
+        want = {f["file"] for g in groups if g["tier"] == "safe" for f in g["files"] if not f["keep"]}
+    else:
+        want = set(files or [])
+    if not want:
+        raise ValueError("nothing to move")
+    member = {f["file"]: g for g in groups for f in g["files"]}
+    for p in want:
+        if p not in member:
+            raise ValueError("not a current duplicate: " + p)
+    for g in {id(member[p]): member[p] for p in want}.values():
+        if all(f["file"] in want for f in g["files"]):
+            raise ValueError("would remove every copy of: " + g["title"])
+    root = os.path.realpath(library_index.LIBRARY_DIR)
+    dest_root = os.path.join(root, ".helm-trash", datetime.date.today().isoformat())
+    moved = []
+    for rel in sorted(want):
+        src = os.path.realpath(os.path.join(root, rel))
+        if not src.startswith(root + os.sep) or not os.path.isfile(src):
+            continue
+        dst = os.path.join(dest_root, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.exists(dst):
+            base, ext = os.path.splitext(dst)
+            dst = f"{base}.{int(os.path.getmtime(src))}{ext}"
+        shutil.move(src, dst)
+        moved.append(rel)
+    library_index.forget(moved)
+    return {"moved": len(moved), "trash": dest_root}
+
+
 def report():
     rows = [r for r in library_index.album_rows()
             if not is_blocked(r[3] or r[2] or "")]
@@ -49,24 +186,15 @@ def report():
             untagged.append({"file": path, "missing": [k for k, v in
                              (("artist", who), ("title", title), ("album", album)) if not v]})
         if who and title:
-            dup[(norm(who), norm(re.sub(r"\(.*?\)|\[.*?\]", "", title)))].append((path, br, dur))
+            dup[(norm(who), norm(re.sub(r"\(.*?\)|\[.*?\]", "", title)))].append(
+                {"file": path, "br": br or 0, "dur": dur or 0, "title": title, "artist": who,
+                 "album": album or "", "track": _num(track)[0], "date": date or "",
+                 "akey": (_folder(path), who or "?", album or "?")})
         albums[(_folder(path), who or "?", album or "?")].append((path, track, date, br))
         if who and norm(who) not in VA:
             a = artists.setdefault(who, {"mbid": "", "n": 0})
             a["mbid"] = a["mbid"] or mbid
             a["n"] += 1
-
-    dups = []
-    for (_a, _t), v in dup.items():
-        if len(v) > 1 and norm(_t):
-            # same recording on different files; a live/remix variant carries its own
-            # parenthesised tag stripped above, so require similar length (+-3s)
-            durs = [d for _, _, d in v if d]
-            if durs and max(durs) - min(durs) > 3:
-                continue
-            dups.append({"title": os.path.basename(v[0][0]).rsplit(".", 1)[0],
-                         "files": [{"file": p, "kbps": b // 1000, "fmt": _ext(p)[1:]} for p, b, _ in v]})
-    dups.sort(key=lambda d: d["files"][0]["file"].lower())
 
     low, incomplete, nodate = [], [], []
     for (folder, who, album), tr in albums.items():
@@ -85,6 +213,7 @@ def report():
                                    "have": len(nums), "of": expect, "missing": missing})
         if album != "?" and not any(d for _p, _t, d, _b in tr):
             nodate.append({"artist": who, "album": album, "folder": folder})
+    dups = _duplicates(dup, albums)
     low.sort(key=lambda a: a["kbps"])
     incomplete.sort(key=lambda a: (a["artist"].lower(), a["album"].lower()))
 
@@ -95,7 +224,8 @@ def report():
     def cut(x):
         return {"count": len(x), "items": x[:CAP]}
     return {"tracks": len(rows), "low_kbps": LOW_KBPS,
-            "duplicates": cut(dups), "low_quality": cut(low), "incomplete": cut(incomplete),
+            "duplicates": {**cut(dups), "safe": sum(d["tier"] == "safe" for d in dups),
+                           "review": sum(d["tier"] == "review" for d in dups)}, "low_quality": cut(low), "incomplete": cut(incomplete),
             "untagged": cut(untagged), "no_date": cut(nodate), "unreadable": cut([{"file": f} for f in bad]),
             "no_mbid": cut(no_mbid)}
 

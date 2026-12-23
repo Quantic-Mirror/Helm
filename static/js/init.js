@@ -766,6 +766,13 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 
 
 document.getElementById('health-body').addEventListener('click', e => {
+  if (e.target.id === 'dup-apply-checked') {
+    const files = [...document.querySelectorAll('.dup-cb:checked')].map(c => c.value);
+    if (!files.length) return alert('Nothing checked.');
+    return dupTrash({ files }, `Move ${files.length} file(s) to the library trash?`);
+  }
+  if (e.target.id === 'dup-apply-safe')
+    return dupTrash({ safe: true }, 'Move every copy marked "safe to remove" to the library trash? Kept copies are untouched.');
   const b = e.target.closest('.discover-search');
   if (!b) return;
   SLSKD_PENDING_UPGRADE = Number(b.dataset.kbps) || 0;

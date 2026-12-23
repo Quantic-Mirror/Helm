@@ -422,7 +422,17 @@ class AudioHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
 
-
+        if parsed.path == "/api/audio/library/trash":
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length)) if length else {}
+                files = [f for f in body.get("files", []) if isinstance(f, str)]
+                self.send_json(200, library_health.trash(files, bool(body.get("safe"))))
+            except ValueError as e:
+                self.send_json(400, {"error": str(e)[:200]})
+            except Exception as e:  # noqa: BLE001
+                self.send_json(502, {"error": str(e)[:200]})
+            return
 
         if parsed.path == "/api/audio/radio/control":
             length = int(self.headers.get("Content-Length", 0))

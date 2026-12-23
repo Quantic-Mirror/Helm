@@ -80,6 +80,7 @@ def refresh():
         known_bad = {r[0] for r in c.execute("SELECT path FROM bad")}
         seen, added, batch, failed = set(), 0, 0, 0
         for root, _dirs, files in os.walk(LIBRARY_DIR):
+            _dirs[:] = [d for d in _dirs if d != ".helm-trash"]  # duplicate-cleanup holding area
             for name in files:
                 if os.path.splitext(name)[1].lower() not in EXTS:
                     continue
@@ -196,6 +197,16 @@ def album_rows():
 
 def bad_files():
     return [r[0] for r in _rows("SELECT path FROM bad ORDER BY path")]
+
+
+def forget(paths):
+    """Drop moved/deleted files from the index right away (the next scan would too)."""
+    c = _db()
+    try:
+        c.executemany("DELETE FROM tracks WHERE path=?", [(p,) for p in paths])
+        c.commit()
+    finally:
+        c.close()
 
 
 def count():

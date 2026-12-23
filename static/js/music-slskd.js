@@ -117,6 +117,33 @@ async function showMissing(name) {
   }
 }
 
+// Duplicates: one card per recording, every copy listed, recommended keeper marked.
+function dupSection(x) {
+  const card = g => `<div class="dup-group" data-tier="${g.tier}">
+    <div><strong>${escHtml(g.artist)} — ${escHtml(g.title)}</strong>
+      <span class="slskd-quality">${g.tier === 'safe' ? 'safe to remove' : 'review'}</span></div>
+    ${g.files.map(f => `<label class="dup-file${f.keep ? ' dup-keep' : ''}">
+      <input type="checkbox" class="dup-cb" value="${escHtml(f.file)}"${!f.keep && g.tier === 'safe' ? ' checked' : ''}${f.keep ? ' disabled' : ''}>
+      <span>${f.keep ? 'KEEP' : 'remove?'}</span> <span>${escHtml(f.fmt)} ${f.kbps}k</span>
+      <span>${f.complete ? 'complete album' : 'stray / incomplete'}</span>
+      <span class="dup-path" title="${escHtml(f.file)}">${escHtml(f.folder)}</span></label>`).join('')}</div>`;
+  const note = x.count > x.items.length ? `<div class="svc-loading">…and ${x.count - x.items.length} more (safe ones are listed first)</div>` : '';
+  return `<details style="margin:8px 0"><summary><strong>Duplicates</strong> (${x.count})
+      <span class="slskd-hint">${x.safe} safe, ${x.review} to review. Files go to .helm-trash in the library, not deleted.</span></summary>
+    <div class="dup-bar"><button class="btn" id="dup-apply-checked">Move checked to trash</button>
+      <button class="btn" id="dup-apply-safe">Move all ${x.safe} safe ones to trash</button></div>
+    ${x.items.map(card).join('') || '<div class="svc-loading">None.</div>'}${note}</details>`;
+}
+
+async function dupTrash(payload, label) {
+  if (!confirm(label)) return;
+  try {
+    const r = await slskdApi('/api/audio/library/trash', { method: 'POST', body: JSON.stringify(payload) });
+    alert(`Moved ${r.moved} file(s) to ${r.trash}`);
+    loadHealth(true);
+  } catch (e) { alert('Could not move: ' + e.message); }
+}
+
 // Library health: report from the tag index.
 let HEALTH_LOADED = false;
 async function loadHealth(force) {
@@ -136,7 +163,7 @@ async function loadHealth(force) {
     body.innerHTML =
       sec('Low quality', d.low_quality, a => r(`${a.artist} — ${a.album}`, `${a.kbps} kbps, ${a.tracks} tr`, `${a.artist} ${a.album}`, a.kbps), `lossy albums under ${d.low_kbps} kbps`)
       + sec('Incomplete albums', d.incomplete, a => r(`${a.artist} — ${a.album}`, `${a.have}/${a.of}, missing ${a.missing.join(', ')}`, `${a.artist} ${a.album}`))
-      + sec('Duplicates', d.duplicates, x => r(x.title, x.files.map(f => `${f.fmt} ${f.kbps}k`).join(' · ')), 'same artist and title, similar length')
+      + dupSection(d.duplicates)
       + sec('Unreadable files', d.unreadable, x => r(x.file, ''), 'corrupt headers; re-download')
       + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')))
       + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
