@@ -131,10 +131,10 @@ async function loadHealth(force) {
       <summary><strong>${title}</strong> (${x.count})${hint ? ` <span class="slskd-hint">${hint}</span>` : ''}</summary>
       <div class="bp-events-list">${x.items.map(row).join('') || '<div class="svc-loading">None.</div>'}
       ${x.count > x.items.length ? `<div class="svc-loading">…and ${x.count - x.items.length} more</div>` : ''}</div></details>`;
-    const r = (a, b, search) => `<div class="bp-event-row"><span class="bp-event-name">${escHtml(a)}</span>
-      <span class="bp-event-message">${escHtml(b || '')}</span>${search ? `<button class="btn discover-search" data-name="${escHtml(search)}">Soulseek</button>` : ''}</div>`;
+    const r = (a, b, search, kbps) => `<div class="bp-event-row"><span class="bp-event-name">${escHtml(a)}</span>
+      <span class="bp-event-message">${escHtml(b || '')}</span>${search ? `<button class="btn discover-search" data-name="${escHtml(search)}"${kbps ? ` data-kbps="${kbps}"` : ''}>Soulseek</button>` : ''}</div>`;
     body.innerHTML =
-      sec('Low quality', d.low_quality, a => r(`${a.artist} — ${a.album}`, `${a.kbps} kbps, ${a.tracks} tr`, `${a.artist} ${a.album}`), `lossy albums under ${d.low_kbps} kbps`)
+      sec('Low quality', d.low_quality, a => r(`${a.artist} — ${a.album}`, `${a.kbps} kbps, ${a.tracks} tr`, `${a.artist} ${a.album}`, a.kbps), `lossy albums under ${d.low_kbps} kbps`)
       + sec('Incomplete albums', d.incomplete, a => r(`${a.artist} — ${a.album}`, `${a.have}/${a.of}, missing ${a.missing.join(', ')}`, `${a.artist} ${a.album}`))
       + sec('Duplicates', d.duplicates, x => r(x.title, x.files.map(f => `${f.fmt} ${f.kbps}k`).join(' · ')), 'same artist and title, similar length')
       + sec('Unreadable files', d.unreadable, x => r(x.file, ''), 'corrupt headers; re-download')
@@ -181,10 +181,32 @@ function slskdPassesFilters(o) {
   return true;
 }
 
+// Low-quality "Soulseek" button: SLSKD_UPGRADE_KBPS is the bitrate you already
+// have. Offers are tiered from their quality label (FLAC 16/44.1, MP3 ~320 kbps):
+// lossless first, then lossy at 256+ kbps that beats the current one.
+let SLSKD_UPGRADE_KBPS = 0;
+
+function slskdOfferTier(o) {
+  let best = 0;
+  (o.albums || []).forEach(a => {
+    const q = (a.quality || '').toUpperCase();
+    let t = 0;
+    if (/^(FLAC|ALAC|WAV|APE|WV|AIFF?)\b/.test(q)) t = 3;
+    else {
+      const m = q.match(/~(\d+)\s*KBPS/);
+      const k = m ? Number(m[1]) : 0;
+      if (k >= 256 && k > SLSKD_UPGRADE_KBPS + 32) t = 2;
+    }
+    best = Math.max(best, t);
+  });
+  return best;
+}
+
 function renderSlskdSearch(data) {
   SLSKD_LAST = data;
   const resultsEl = document.getElementById('slskd-results');
   const shown = data.offers.filter(slskdPassesFilters);
+  if (SLSKD_UPGRADE_KBPS) shown.sort((a, b) => slskdOfferTier(b) - slskdOfferTier(a));  // stable: keeps score order within a tier
   resultsEl.innerHTML = '';
   resultsEl.dataset.searchId = data.searchId;
   if (!shown.length) {
@@ -198,6 +220,8 @@ function renderSlskdSearch(data) {
   shown.forEach(o => {
     const card = document.createElement('div');
     card.className = 'slskd-offer-card';
+    const tier = SLSKD_UPGRADE_KBPS ? slskdOfferTier(o) : 0;
+    if (SLSKD_UPGRADE_KBPS && !tier) card.style.opacity = '0.55';
     const albumsHtml = o.albums.map(a =>
       `<div class="slskd-album">💿 ${escHtml(a.name)} — ${a.tracks} tracks, ${a.size_mb} MB${a.quality ? ` · <span class="slskd-quality">${escHtml(a.quality)}</span>` : ''}</div>`
     ).join('');
@@ -209,7 +233,7 @@ function renderSlskdSearch(data) {
     ].filter(Boolean).join(' · ');
     card.innerHTML = `
       <div class="slskd-offer-header">
-        <strong>Source [${o.index}]</strong> ${escHtml(o.username)}
+        <strong>Source [${o.index}]</strong> ${escHtml(o.username)}${tier ? ` <span class="slskd-quality">${tier === 3 ? 'lossless upgrade' : 'better bitrate'}</span>` : ''}
         <span class="slskd-score">${escHtml(details)}</span>
       </div>
       <div class="slskd-offer-albums">${albumsHtml}</div>
@@ -220,7 +244,9 @@ function renderSlskdSearch(data) {
   resultsEl.appendChild(frag);
   applySlskdPicks(data.picks);
   resultsEl.style.display = 'block';
-  setSlskdStatus(`${shown.length} of ${data.offers.length} source(s) for “${data.query}”. Downloads go to the Inbox when they finish.`, 'svc-ok');
+  const ups = SLSKD_UPGRADE_KBPS ? shown.filter(o => slskdOfferTier(o)).length : 0;
+  const upNote = SLSKD_UPGRADE_KBPS ? ` ${ups} beat your ${SLSKD_UPGRADE_KBPS} kbps copy (FLAC first, then 256+ kbps); the rest are dimmed.` : '';
+  setSlskdStatus(`${shown.length} of ${data.offers.length} source(s) for “${data.query}”.${upNote} Downloads go to the Inbox when they finish.`, ups || !SLSKD_UPGRADE_KBPS ? 'svc-ok' : 'svc-warning');
 }
 
 // Show each pick's outcome on its button. A button stays marked pending until

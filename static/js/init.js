@@ -743,7 +743,9 @@ document.querySelectorAll('.music-tab-btn').forEach(btn => {
   };
 });
 
+let SLSKD_PENDING_UPGRADE = 0;
 document.getElementById('btn-slskd-search').onclick = async () => {
+  SLSKD_UPGRADE_KBPS = SLSKD_PENDING_UPGRADE; SLSKD_PENDING_UPGRADE = 0;
   const q = document.getElementById('slskd-search-input').value.trim();
   if (!q) { toast('Enter a search query'); return; }
   clearTimeout(SLSKD_POLL_TIMER);
@@ -766,6 +768,7 @@ document.getElementById('btn-slskd-search').onclick = async () => {
 document.getElementById('health-body').addEventListener('click', e => {
   const b = e.target.closest('.discover-search');
   if (!b) return;
+  SLSKD_PENDING_UPGRADE = Number(b.dataset.kbps) || 0;
   MUSIC_ACTIVE_TAB = 'soulseek';
   updateMusicSectionChrome();
   document.getElementById('slskd-search-input').value = b.dataset.name;
