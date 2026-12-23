@@ -197,8 +197,7 @@ def _album_from_folder(folder, artist):
     m = re.match(r"^(.+?)\s+-\s+(.+)$", a)
     if m and norm(m.group(1)) == norm(artist):
         a = m.group(2).strip()
-    # the artist's own folder holds loose tracks, not an album
-    if not a or norm(a) == norm(artist) or norm(a) == norm(parts[0]):
+    if not a:
         return ""
     return a
 

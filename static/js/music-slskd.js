@@ -203,7 +203,7 @@ async function loadHealth(force) {
       + dupSection(d.duplicates)
       + sec('Unreadable files', d.unreadable, x => r(x.file, '', badQuery(x.file)).replace('</div>',
         `<button class="btn bad-redownload" data-file="${escHtml(x.file)}">Re-download</button></div>`), 'corrupt headers. Re-download fetches that one track and swaps it in; Soulseek lets you search by hand')
-      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'most are a missing album tag') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button></div><div id="album-fix-body"></div></details>')
+      + sec('Missing tags', d.untagged, x => r(x.file, 'no ' + x.missing.join(', ')), 'missing artist, title or album. Album-only gaps can be previewed below; fully untagged files need a tagger') .replace('</details>', '<div class="dup-bar"><button class="btn" id="album-fix-open">Preview album-tag fixes…</button></div><div id="album-fix-body"></div></details>')
       + sec('Albums with no date', d.no_date, x => r(`${x.artist} — ${x.album}`, ''))
       + sec('Artists without a MusicBrainz ID', d.no_mbid, x => r(x.name, x.songs + ' songs'), 'Discover looks these up by name');
   } catch (e) {
