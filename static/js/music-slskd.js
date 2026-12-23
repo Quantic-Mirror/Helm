@@ -1,0 +1,280 @@
+// Soulseek search: POST to the queue endpoint, which triggers the drainer.
+// Results arrive by mail ~5 minutes later. The UI just confirms the queue.
+// Live Soulseek search. POST starts a search in the Helm server, which runs it
+// on slskd and ranks the sources. The panel polls until it finishes, then shows
+// one card per source with a Download button. Downloads queue in slskd on the
+// VPS, and hyperion's Inbox sync copies them over once they finish.
+let SLSKD_SEARCH_ID = null;
+
+let SLSKD_POLL_TIMER = null;
+
+let SLSKD_LAST = null;
+
+function setSlskdStatus(text, cls) {
+  const status = document.getElementById('slskd-search-status');
+  status.style.display = 'block';
+  status.textContent = text;
+  status.className = cls;
+}
+
+async function slskdApi(path, opts = {}) {
+  const token = localStorage.getItem('helm_token');
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// The same query also searches your own library (the library index), so you see
+// what you already have above the Soulseek results.
+let LIBRARY_REQ = 0;
+
+async function searchLibrary(q) {
+  const el = document.getElementById('slskd-library');
+  const req = ++LIBRARY_REQ;
+  el.innerHTML = '<div class="svc-loading">Searching your library…</div>';
+  try {
+    const data = await slskdApi('/api/search/library?q=' + encodeURIComponent(q));
+    if (req !== LIBRARY_REQ) return;  // a newer search replaced this one
+    const albums = data.albums || [];
+    const body = data.error ? `<div class="svc-error">${escHtml(data.error)}</div>`
+      : albums.length ? albums.map(r => {
+          const head = `${r.artist} — ${r.album}${r.date ? ' (' + r.date + ')' : ''}`;
+          return `<div class="bp-event-row" title="${escHtml(r.tracks.map(t => t.title).join('\n'))}">
+            <span class="bp-event-name">${escHtml(head)}</span>
+            <span class="bp-event-message">${r.tracks.length} track${r.tracks.length === 1 ? '' : 's'}</span></div>`;
+        }).join('')
+      : '<div class="svc-loading">Nothing in your library.</div>';
+    el.innerHTML = `<div class="slskd-staged-head">In your library</div><div class="bp-events-list">${body}</div>`;
+  } catch (e) {
+    if (req === LIBRARY_REQ) el.innerHTML = `<div class="svc-error">Library search failed: ${escHtml(e.message)}</div>`;
+  }
+}
+
+// Discover: click a library artist, see related artists.
+let DISCOVER_ARTISTS = null, DISCOVER_SEL = '';
+
+function renderDiscoverArtists() {
+  const q = document.getElementById('discover-filter').value.trim().toLowerCase();
+  const rows = (DISCOVER_ARTISTS || []).filter(a => !q || a.name.toLowerCase().includes(q));
+  document.getElementById('discover-artists').innerHTML = rows.map(a => `
+    <div class="bp-event-row discover-artist" data-name="${escHtml(a.name)}" style="cursor:pointer${a.name === DISCOVER_SEL ? ';font-weight:600' : ''}">
+      <span class="bp-event-name">${escHtml(a.name)}</span></div>`).join('') || '<div class="svc-loading">No match.</div>';
+}
+
+async function loadDiscovery() {
+  if (DISCOVER_ARTISTS) return;
+  try {
+    DISCOVER_ARTISTS = (await slskdApi('/api/audio/discovery')).artists;
+    renderDiscoverArtists();
+  } catch (e) {
+    document.getElementById('discover-status').className = 'svc-error';
+    document.getElementById('discover-status').textContent = 'Could not load library: ' + e.message;
+  }
+}
+
+async function showRelated(name) {
+  DISCOVER_SEL = name; renderDiscoverArtists();
+  const st = document.getElementById('discover-status');
+  const list = document.getElementById('discover-list');
+  st.className = 'svc-loading'; st.textContent = `Looking up ${name}…`; list.innerHTML = '';
+  try {
+    const d = await slskdApi('/api/audio/discovery/related?artist=' + encodeURIComponent(name));
+    if (DISCOVER_SEL !== name) return;
+    st.textContent = d.related.length ? `Related to ${name}` : `No related artists found for ${name}.`;
+    list.innerHTML = '<div class="bp-events-list">' + d.related.map(a => `
+      <div class="bp-event-row">
+        <span class="bp-event-name"><a href="https://musicbrainz.org/artist/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.name)}</a></span>
+        <span class="bp-event-message">${a.owned ? 'in your library' : ''}</span>
+        <button class="btn discover-search" data-name="${escHtml(a.name)}">Soulseek</button>
+      </div>`).join('') + '</div>';
+  } catch (e) {
+    if (DISCOVER_SEL !== name) return;
+    st.className = 'svc-error'; st.textContent = 'Lookup failed: ' + e.message;
+  }
+}
+
+async function pollSlskdSearch() {
+  const sid = SLSKD_SEARCH_ID;
+  if (!sid) return;
+  const resultsEl = document.getElementById('slskd-results');
+  try {
+    const data = await slskdApi(`/api/slskd/search/${encodeURIComponent(sid)}`);
+    if (sid !== SLSKD_SEARCH_ID) return; // a newer search has replaced this one
+    if (data.status === 'searching') {
+      SLSKD_POLL_TIMER = setTimeout(pollSlskdSearch, 3000);
+      return;
+    }
+    if (data.status === 'error') {
+      setSlskdStatus(`Search failed: ${data.error}`, 'svc-error');
+      return;
+    }
+    SLSKD_LAST = data;
+    if (resultsEl.dataset.searchId !== sid) renderSlskdSearch(data);
+    applySlskdPicks(data.picks);
+    if (resultsEl.querySelector('.slskd-download-btn[data-pending]')) {
+      SLSKD_POLL_TIMER = setTimeout(pollSlskdSearch, 2000);
+    }
+  } catch (e) {
+    setSlskdStatus(`Error loading results: ${e.message}`, 'svc-error');
+  }
+}
+
+// The filters hide results on the client only, so changing them never searches
+// again. A hidden source keeps its real index, so its Download button still
+// refers to the right source on the server.
+function slskdPassesFilters(o) {
+  if (document.getElementById('slskd-hide-busy').checked && !o.hasFreeSlot) return false;
+  if (document.getElementById('slskd-hide-locked').checked && o.locked > 0) return false;
+  return true;
+}
+
+function renderSlskdSearch(data) {
+  SLSKD_LAST = data;
+  const resultsEl = document.getElementById('slskd-results');
+  const shown = data.offers.filter(slskdPassesFilters);
+  resultsEl.innerHTML = '';
+  resultsEl.dataset.searchId = data.searchId;
+  if (!shown.length) {
+    resultsEl.style.display = 'none';
+    setSlskdStatus(data.offers.length
+      ? `All ${data.offers.length} source(s) are hidden by the filters above.`
+      : `No sources found for “${data.query}”.`, 'svc-warning');
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  shown.forEach(o => {
+    const card = document.createElement('div');
+    card.className = 'slskd-offer-card';
+    const albumsHtml = o.albums.map(a =>
+      `<div class="slskd-album">💿 ${escHtml(a.name)} — ${a.tracks} tracks, ${a.size_mb} MB${a.quality ? ` · <span class="slskd-quality">${escHtml(a.quality)}</span>` : ''}</div>`
+    ).join('');
+    const details = [
+      o.score !== undefined && o.score !== null ? `score ${Math.round(o.score)}` : '',
+      o.hasFreeSlot ? 'free slot' : 'no free slot',
+      o.queueLength != null ? `queue ${o.queueLength}` : '',
+      o.locked > 0 ? `${o.locked} locked` : '',
+    ].filter(Boolean).join(' · ');
+    card.innerHTML = `
+      <div class="slskd-offer-header">
+        <strong>Source [${o.index}]</strong> ${escHtml(o.username)}
+        <span class="slskd-score">${escHtml(details)}</span>
+      </div>
+      <div class="slskd-offer-albums">${albumsHtml}</div>
+      <button class="btn slskd-download-btn" data-index="${o.index}">Download this source</button>
+    `;
+    frag.appendChild(card);
+  });
+  resultsEl.appendChild(frag);
+  applySlskdPicks(data.picks);
+  resultsEl.style.display = 'block';
+  setSlskdStatus(`${shown.length} of ${data.offers.length} source(s) for “${data.query}”. Downloads go to the Inbox when they finish.`, 'svc-ok');
+}
+
+// Show each pick's outcome on its button. A button stays marked pending until
+// the server has a result for it, and pollSlskdSearch keeps polling while any
+// button is pending.
+function applySlskdPicks(picks) {
+  document.querySelectorAll('#slskd-results .slskd-download-btn').forEach(btn => {
+    const p = picks[btn.dataset.index];
+    if (p && p.state === 'starting') {
+      btn.disabled = true;
+      btn.dataset.pending = '1';
+      btn.textContent = 'Starting…';
+      return;
+    }
+    if (!p) return;
+    delete btn.dataset.pending;
+    if (p.state === 'queued') {
+      btn.disabled = true;
+      btn.className = 'btn slskd-download-btn done';
+      btn.textContent = `Queued from ${p.username} (${p.files} files)`;
+    } else {
+      btn.disabled = false;
+      btn.textContent = 'Download this source';
+      setSlskdStatus(`Download failed: ${(p.notes || []).join('; ') || 'no source could be queued'}`, 'svc-error');
+    }
+  });
+}
+
+// The staging list: every download started from the panel or from a favorite,
+// with its status. Clearing an entry only removes it from this list; the
+// download itself carries on.
+function renderSlskdStaged(entries) {
+  const el = document.getElementById('slskd-staged');
+  if (!el) return;
+  if (!entries.length) {
+    el.innerHTML = '<div class="svc-loading">Nothing staged yet.</div>';
+    return;
+  }
+  el.innerHTML = entries.map(e => {
+    const what = e.kind === 'track'
+      ? `${e.artist || ''} — ${e.title || ''}`
+      : (e.album || e.query || '');
+    const detail = e.kind === 'track'
+      ? 'track'
+      : `album · ${(e.files || []).length} files`;
+    const counts = e.fileCounts
+      ? Object.entries(e.fileCounts).map(([k, v]) => `${v} ${k}`).join(', ') : '';
+    const err = e.error ? `<div class="slskd-album">${escHtml(e.error)}</div>` : '';
+    return `
+      <div class="slskd-staged-row">
+        <span class="slskd-status slskd-status-${escHtml(e.status)}">${escHtml(e.status)}</span>
+        <div class="slskd-staged-info">
+          <strong>${escHtml(what)}</strong>
+          <span class="slskd-score">from ${escHtml(e.username || '—')} · ${escHtml(detail)}${counts ? ' · ' + escHtml(counts) : ''}</span>
+          ${err}
+        </div>
+        <button class="icon-btn danger" data-staged-remove="${escHtml(e.id)}" title="Clear from list">✕</button>
+      </div>`;
+  }).join('');
+}
+
+async function refreshSlskdStaged() {
+  try {
+    const data = await slskdApi('/api/slskd/staging');
+    // Auto-clear sources from search results when downloads finish (synced)
+    const resultsEl = document.getElementById('slskd-results');
+    if (resultsEl && SLSKD_LAST) {
+      const syncedIndices = new Set();
+      for (const e of data.entries) {
+        if (e.status === 'synced' && e.searchIndex && e.searchId === SLSKD_SEARCH_ID) {
+          syncedIndices.add(e.searchIndex);
+        }
+      }
+      if (syncedIndices.size > 0) {
+        // Remove the source cards for synced downloads
+        resultsEl.querySelectorAll('.slskd-offer-card').forEach(card => {
+          const btn = card.querySelector('.slskd-download-btn');
+          if (btn && syncedIndices.has(parseInt(btn.dataset.index, 10))) {
+            card.remove();
+          }
+        });
+        // If all sources are gone, hide the results container
+        if (!resultsEl.querySelector('.slskd-offer-card')) {
+          resultsEl.style.display = 'none';
+        }
+      }
+    }
+    renderSlskdStaged(data.entries);
+  } catch (e) {
+    // Leave the last list up; the next tick tries again.
+  }
+}
+
+// Send a favorited track or its album to the Soulseek queue.
+async function sendMusicxToSoulseek(entry, kind) {
+  try {
+    await slskdApi('/api/slskd/send', {
+      method: 'POST',
+      body: JSON.stringify({ artist: entry.artist, song: entry.song, album: entry.album || '', kind })
+    });
+    toast(`Sent to Soulseek: ${kind === 'album' ? (entry.album || entry.song) : entry.song}. See Downloads in the Soulseek tab.`);
+    refreshSlskdStaged();
+  } catch (err) {
+    toast(`Soulseek: ${err.message}`);
+  }
+}
