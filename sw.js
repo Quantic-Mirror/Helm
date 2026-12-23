@@ -3,7 +3,7 @@
 // systemd has started python -m http.server). Network is always
 // preferred when available; this is just an offline fallback.
 
-const CACHE_NAME = 'helm-shell-v4'; // bumped: v2 had accumulated every API poll response for the entire time this profile has been in use — this forces the existing activate-handler cleanup below to wipe it and start clean
+const CACHE_NAME = 'helm-shell-v5'; // bumped: v2 had accumulated every API poll response for the entire time this profile has been in use — this forces the existing activate-handler cleanup below to wipe it and start clean
 const SHELL_FILES = [
   './',
   './index.html',
@@ -11,6 +11,8 @@ const SHELL_FILES = [
   './icon-192.png',
   './icon-512.png',
   './static/css/helm.css',
+  './static/js/util.js',
+  './static/js/core.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -29,7 +31,7 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-const SHELL_PATHNAMES = new Set(['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/static/css/helm.css']);
+const SHELL_PATHNAMES = new Set(['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/static/css/helm.css', '/static/js/util.js', '/static/js/core.js']);
 
 self.addEventListener('fetch', (event) => {
   // Only cache the static app-shell files themselves. API endpoints
