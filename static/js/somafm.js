@@ -671,6 +671,7 @@ function renderQuoteWidget(w) {
       <span class="col-dot" style="background:#3FB950"></span>
       <span class="column-title" style="cursor:default">Quote of the Day</span>
       <div class="col-actions" style="opacity:1">
+        <button class="icon-btn" title="Send to Wiki" data-send-quote-wiki="${w.id}">📓</button>
         <button class="icon-btn danger" title="Remove widget" data-del-widget="${w.id}">✕</button>
       </div>
     </div>
@@ -684,6 +685,15 @@ function renderQuoteWidget(w) {
     if (header) header.onmousedown = () => { el.draggable = true; };
     el.addEventListener('dragend', () => { el.draggable = false; });
     document.addEventListener('mouseup', () => { el.draggable = false; });
+
+    // Add click handler for the Send to Wiki button
+    const sendWikiBtn = el.querySelector(`[data-send-quote-wiki="${w.id}"]`);
+    if (sendWikiBtn) {
+      sendWikiBtn.onclick = (e) => { 
+        e.stopPropagation(); 
+        sendQuoteToWiki(w.id); 
+      };
+    }
 
     loadQuoteOfTheDay(w.id);
   }, 0);
@@ -731,4 +741,37 @@ function renderQuoteHtml(body, quote) {
     <div class="quote-author">— ${escHtml(quote.author)}</div>
     <a class="quote-attribution" href="https://zenquotes.io/" target="_blank" rel="noopener">Quotes provided by ZenQuotes.io</a>
   `;
+}
+
+function sendQuoteToWiki(widgetId) {
+  const quoteEl = document.getElementById('quote-' + widgetId);
+  if (!quoteEl) return;
+  
+  // Extract the quote text and author from the current display
+  const quoteText = quoteEl.querySelector('.quote-text');
+  const quoteAuthor = quoteEl.querySelector('.quote-author');
+  
+  if (!quoteText || !quoteAuthor) {
+    toast('Could not extract quote data.');
+    return;
+  }
+  
+  // Extract text and author from the displayed elements
+  const text = quoteText.textContent.replace(/^“|”$/g, '').trim();
+  const author = quoteAuthor.textContent.replace(/^— /, '').trim();
+  
+  // Send to LeafWiki
+  fetch('/api/quote/send-to-wiki', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: text,
+      author: author,
+    }),
+  }).then(r => r.json().then(data => ({ ok: r.ok, data }))).then(({ ok, data }) => {
+    if (!ok || !data.ok) throw new Error((data && data.message) || 'request failed');
+    toast('✓ Quote sent to Favorite Quotes in the wiki');
+  }).catch(err => {
+    toast(`Could not send to wiki: ${err.message}`);
+  });
 }

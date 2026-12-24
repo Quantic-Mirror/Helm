@@ -2074,6 +2074,29 @@ class HelmHandler(SimpleHTTPRequestHandler):
             self.send_json(200 if ok else 502, {"ok": ok, "message": message})
             return
 
+        if parsed.path == "/api/quote/send-to-wiki":
+            # Quote of the Day widget "Send to Wiki" button -> appends one quote to
+            # LeafWiki's "Favorite Quotes" page. See scripts/leafwiki_send.py.
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length)) if length else {}
+            except Exception:
+                body = {}
+            scripts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import leafwiki_send as LEAFWIKI
+            ok, message = LEAFWIKI.send_verse(
+                text=(body.get("text") or "").strip(),
+                citation=(body.get("author") or "").strip(),
+                chapter="",
+                url="",
+                translator="",
+            )
+            self.send_json(200 if ok else 502, {"ok": ok, "message": message})
+            return
+
         if parsed.path in ("/api/slskd/staging/remove", "/api/slskd/send", "/api/slskd/synced"):
             # Staging list, favorites send, and the hyperion Inbox report.
             length = int(self.headers.get("Content-Length", 0))
