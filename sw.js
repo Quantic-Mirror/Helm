@@ -3,7 +3,7 @@
 // systemd has started python -m http.server). Network is always
 // preferred when available; this is just an offline fallback.
 
-const CACHE_NAME = 'helm-shell-v17'; // bumped: v2 had accumulated every API poll response for the entire time this profile has been in use — this forces the existing activate-handler cleanup below to wipe it and start clean
+const CACHE_NAME = 'helm-shell-v18'; // bumped: v2 had accumulated every API poll response for the entire time this profile has been in use — this forces the existing activate-handler cleanup below to wipe it and start clean
 const SHELL_FILES = [
   './',
   './index.html',

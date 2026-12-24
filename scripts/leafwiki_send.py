@@ -1,4 +1,6 @@
-"""Send a liked Dhammapada verse into LeafWiki's "Favorite Verses" page.
+"""Send a Dhammapada verse or a Quote of the Day into LeafWiki.
+
+Verses go to "Favorite Verses"; quotes go to Thoughts > Quotes.
 
 Server-to-server only (helm container -> leafwiki container over the
 internal docker network), so it talks plain HTTP directly to LeafWiki's
@@ -30,6 +32,8 @@ LEAFWIKI_ADMIN_USER = os.environ.get("LEAFWIKI_ADMIN_USER", "admin")
 
 FAVORITES_PATH = "favorite-verses"
 FAVORITES_TITLE = "Favorite Verses"
+QUOTES_PATH = "thoughts/quotes"
+QUOTES_TITLE = "Quotes"
 
 
 class LeafWikiError(Exception):
@@ -89,33 +93,54 @@ def format_entry(text, citation, chapter, url, translator):
     )
 
 
-def send_verse(text, citation, chapter, url, translator):
-    """Append one verse to the Favorite Verses page. Returns (ok, message)."""
-    if not text or not citation:
-        return False, "verse text/citation missing"
+def _append_to_page(path, title, entry, skip_if=None):
+    """Append entry to the page at path. Returns (ok, message).
+
+    skip_if: if this string is already on the page, write nothing.
+    """
     cj, opener = _opener()
     try:
         csrf = _login(opener, cj)
 
         status, page = _request(opener, "POST", "/api/pages/ensure",
-                                  {"path": FAVORITES_PATH, "title": FAVORITES_TITLE},
+                                  {"path": path, "title": title},
                                   csrf=csrf)
         if status != 200 or "id" not in page:
             return False, f"could not create/find wiki page ({status}): {page.get('error') or page}"
 
-        entry = format_entry(text, citation, chapter, url, translator)
-        new_content = (page.get("content") or "") + entry
+        content = page.get("content") or ""
+        if skip_if and skip_if in content:
+            return True, f"Already in \"{title}\" in the wiki."
 
         status, updated = _request(opener, "PUT", f"/api/pages/{page['id']}", {
             "version": page.get("version"),
-            "title": page.get("title", FAVORITES_TITLE),
+            "title": page.get("title", title),
             "slug": page.get("slug"),
-            "content": new_content,
+            "content": content + entry,
         }, csrf=csrf)
         if status != 200:
             return False, f"could not update wiki page ({status}): {updated.get('error') or updated}"
-        return True, f"Added to \"{FAVORITES_TITLE}\" in the wiki."
+        return True, f"Added to \"{title}\" in the wiki."
     except LeafWikiError as e:
         return False, str(e)
     except Exception as e:
         return False, f"unexpected error: {e}"
+
+
+def send_verse(text, citation, chapter, url, translator):
+    """Append one verse to the Favorite Verses page. Returns (ok, message)."""
+    if not text or not citation:
+        return False, "verse text/citation missing"
+    entry = format_entry(text, citation, chapter, url, translator)
+    return _append_to_page(FAVORITES_PATH, FAVORITES_TITLE, entry)
+
+
+def send_quote(text, author):
+    """Append one quote to Thoughts > Quotes, once. Returns (ok, message)."""
+    text = " ".join((text or "").split())
+    author = " ".join((author or "").split()) or "Unknown"
+    if not text:
+        return False, "quote text missing"
+    quoted = f"\u201c{text}\u201d"
+    return _append_to_page(QUOTES_PATH, QUOTES_TITLE,
+                           f"\n\n{quoted}\n\u2014 {author}", skip_if=quoted)

@@ -2076,7 +2076,7 @@ class HelmHandler(SimpleHTTPRequestHandler):
 
         if parsed.path == "/api/quote/send-to-wiki":
             # Quote of the Day widget "Send to Wiki" button -> appends one quote to
-            # LeafWiki's "Favorite Quotes" page. See scripts/leafwiki_send.py.
+            # LeafWiki's Thoughts > Quotes page. See scripts/leafwiki_send.py.
             length = int(self.headers.get("Content-Length", 0))
             try:
                 body = json.loads(self.rfile.read(length)) if length else {}
@@ -2087,12 +2087,9 @@ class HelmHandler(SimpleHTTPRequestHandler):
             if scripts_dir not in sys.path:
                 sys.path.insert(0, scripts_dir)
             import leafwiki_send as LEAFWIKI
-            ok, message = LEAFWIKI.send_verse(
-                text=(body.get("text") or "").strip(),
-                citation=(body.get("author") or "").strip(),
-                chapter="",
-                url="",
-                translator="",
+            ok, message = LEAFWIKI.send_quote(
+                text=body.get("text") or "",
+                author=body.get("author") or "",
             )
             self.send_json(200 if ok else 502, {"ok": ok, "message": message})
             return

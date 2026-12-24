@@ -1074,6 +1074,7 @@ body.profile-work #profile-switcher {
   font-size: 10px; color: var(--text-dim); text-decoration: none;
 }
 .quote-attribution:hover { color: var(--accent); text-decoration: underline; }
+.quote-actions { margin-top: 10px; }
 
 /* Sun & Moon widget */
 .sunmoon-body { padding: 12px 14px 14px; }
