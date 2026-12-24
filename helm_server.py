@@ -60,6 +60,9 @@ import json
 import time
 import ssl
 import hmac
+import gzip
+import io
+import email.utils
 import ipaddress
 import threading
 import urllib.request
@@ -1688,6 +1691,43 @@ class HelmHandler(SimpleHTTPRequestHandler):
     # one paid for its own TCP + TLS handshake. Every response must therefore
     # send Content-Length (or close the connection), or the client waits forever.
     protocol_version = "HTTP/1.1"
+
+    # ── Static compression ──────────────────────────────────────────────────
+    _gzip_cache = {}  # file path -> ((mtime_ns, size), compressed bytes)
+
+    def send_head(self):
+        """Gzip the text files of the app shell; everything else (and clients
+        that don't ask for gzip) takes the stdlib path."""
+        path = self.translate_path(self.path)
+        if os.path.isdir(path) and urlparse(self.path).path.endswith("/"):
+            path = os.path.join(path, "index.html")
+        if ("gzip" not in self.headers.get("Accept-Encoding", "")
+                or not path.endswith((".html", ".js", ".css", ".json"))
+                or not os.path.isfile(path)):
+            return super().send_head()
+        st = os.stat(path)
+        try:
+            since = email.utils.parsedate_to_datetime(
+                self.headers["If-Modified-Since"]).timestamp()
+        except (TypeError, ValueError):
+            since = None
+        if since is not None and int(st.st_mtime) <= since:
+            self.send_response(304)
+            self.end_headers()
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        cached = self._gzip_cache.get(path)
+        if not cached or cached[0] != key:
+            with open(path, "rb") as f:
+                cached = self._gzip_cache[path] = (key, gzip.compress(f.read()))
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(cached[1])))
+        self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+        self.end_headers()
+        return io.BytesIO(cached[1])
 
     def log_message(self, fmt, *args):
         path = str(args[0]) if args else ""  # send_error logs an int first
