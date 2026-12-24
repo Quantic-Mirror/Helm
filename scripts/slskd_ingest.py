@@ -30,6 +30,7 @@ import subprocess
 import sys
 
 from activity import emit
+import album_playlists
 import repair_unreadable
 from slskd_inbox_sync import report_synced
 
@@ -216,6 +217,7 @@ def import_albums(dry_run=False):
     """Run beets on each album folder. Returns (imported, left_for_review)."""
     imported, review = [], []
     os.makedirs(os.path.dirname(BEETS_DB), exist_ok=True)
+    first_new = album_playlists.max_album_id(BEETS_DB)
     config = beets_config()
     for path in album_dirs(INBOX):
         name = os.path.basename(path)
@@ -238,6 +240,14 @@ def import_albums(dry_run=False):
         else:
             imported.append(name)
             shutil.rmtree(path, ignore_errors=True)   # beets leaves the empty shell
+    if imported and not dry_run:
+        try:
+            made = album_playlists.write_playlists(BEETS_DB, LIBRARY, first_new, log=log)
+        except Exception as e:  # noqa: BLE001 - a playlist problem must never fail the import
+            made = []
+            log(f"ingest: playlists failed: {e}")
+        if made:
+            emit("music", "playlist", "playlists", f"{len(made)} playlist(s) written to Playlists/")
     return imported, review
 
 
