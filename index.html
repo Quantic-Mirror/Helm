@@ -13,6 +13,10 @@
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500;600&display=swap" media="print" onload="this.media='all'; this.onload=null;">
 <noscript><link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
+<!-- Keep the page dark and hidden until helm.css applies, so an early paint never
+     shows unstyled controls. helm.css's last rule reveals it; the animation is the
+     fallback if that file never loads. Must stay inline, above the stylesheet. -->
+<style>html{background:#0D1117}body{visibility:hidden;animation:helm-reveal 0s 3s forwards}@keyframes helm-reveal{to{visibility:visible}}</style>
 <link rel="stylesheet" href="static/css/helm.css">
 </head>
 <body>

@@ -3099,3 +3099,6 @@ a.backup-label:hover { color: var(--accent); text-decoration: underline; }
 .dup-file { display: flex; gap: 10px; align-items: center; padding: 2px 0; color: var(--text-muted); flex-wrap: wrap; }
 .dup-keep { color: var(--text); font-weight: 600; }
 .dup-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+
+/* Reveals the page hidden by the inline <style> in index.html. Keep last. */
+body { visibility: visible; animation: none; }
