@@ -1684,8 +1684,13 @@ class HelmHandler(SimpleHTTPRequestHandler):
     # just makes sure that thread eventually exits instead of leaking.
     timeout = 60
 
+    # Keep-alive: the app shell is ~30 files, and under the HTTP/1.0 default each
+    # one paid for its own TCP + TLS handshake. Every response must therefore
+    # send Content-Length (or close the connection), or the client waits forever.
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, fmt, *args):
-        path = args[0] if args else ""
+        path = str(args[0]) if args else ""  # send_error logs an int first
         if "/api/" in path:
             super().log_message(fmt, *args)
 
@@ -2408,6 +2413,7 @@ class HelmHandler(SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(resp_body)))
         self.end_headers()
         self.wfile.write(resp_body)
 
@@ -2441,6 +2447,10 @@ class HelmHandler(SimpleHTTPRequestHandler):
         # (cheap 304 when unchanged), so a fresh browser launch gets the current page.
         if b"cache-control" not in b"".join(getattr(self, "_headers_buffer", [])).lower():
             self.send_header("Cache-Control", "no-cache")
+        # Some write paths reject a request before reading its body; on a reused
+        # connection those bytes would be parsed as the next request.
+        if getattr(self, "command", None) not in ("GET", "HEAD", "OPTIONS"):
+            self.send_header("Connection", "close")
         super().end_headers()
 
 
@@ -2460,7 +2470,10 @@ def main():
         try:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(certfile=CERT_FILE, keyfile=KEY_FILE)
-            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+            server.socket = ctx.wrap_socket(server.socket, server_side=True,
+                                            # Handshake in the handler thread, not in accept(),
+                                            # so parallel connections don't queue behind it.
+                                            do_handshake_on_connect=False)
             scheme = "https"
         except Exception as e:
             print(f"Found cert.pem/key.pem but failed to load them: {e}")
