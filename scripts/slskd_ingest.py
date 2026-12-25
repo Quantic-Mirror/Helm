@@ -17,7 +17,8 @@ beets matches confidently are tagged, renamed Artist - Album (Year), and moved
 into the library; anything it is unsure about is left in the Inbox untouched for
 you to run `beet import` on by hand. Nothing unsure is ever auto-imported.
 
-A mail summarises each run that did something. Runs that found nothing are silent.
+A mail summarises each run that did something. Runs that found nothing are silent,
+and an album left for review is mailed once, not again until its files change.
 """
 import argparse
 import fcntl
@@ -46,6 +47,8 @@ BEETS_DB = os.path.expanduser(os.environ.get(
 LOCK = os.path.expanduser(os.environ.get(
     "SLSKD_INGEST_LOCK", "~/.cache/helm/slskd_ingest.lock"))
 NOTIFY = os.path.join(HERE, "notify.py")
+REVIEWED = os.path.expanduser(os.environ.get(
+    "SLSKD_REVIEWED", "~/.cache/helm/review_mailed.json"))
 RUNTIME_CONFIG = os.path.expanduser("~/.cache/helm/beets-inbox.runtime.yaml")
 AUDIO = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma", ".alac"}
 
@@ -108,12 +111,13 @@ def log(msg):
 
 def mail(subject, body):
     if not os.path.exists(NOTIFY):
-        return
+        return False
     to = os.environ.get("DIGEST_TO", "isaboo@hyperion")
     r = subprocess.run([sys.executable, NOTIFY, subject, body, "--to", to],
                        capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         log(f"ingest: mail failed: {r.stderr.strip()[:200]}")
+    return r.returncode == 0
 
 
 def transfers_in_progress():
@@ -213,8 +217,32 @@ def review_line(name, cand, path):
             f"import -S {mbid} {shlex.quote(path)}")
 
 
+def signature(path):
+    """The audio files in an album folder, to tell a changed album from a seen one."""
+    return sorted([os.path.relpath(os.path.join(d, f), path),
+                   os.path.getsize(os.path.join(d, f))]
+                  for d, _s, fs in os.walk(path) for f in fs
+                  if os.path.splitext(f)[1].lower() in AUDIO)
+
+
+def load_reviewed():
+    try:
+        with open(REVIEWED) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_reviewed(seen):
+    os.makedirs(os.path.dirname(REVIEWED), exist_ok=True)
+    with open(REVIEWED + ".tmp", "w") as f:
+        json.dump(seen, f)
+    os.replace(REVIEWED + ".tmp", REVIEWED)
+
+
 def import_albums(dry_run=False):
-    """Run beets on each album folder. Returns (imported, left_for_review)."""
+    """Run beets on each album folder. Returns (imported, left_for_review),
+    the latter as (folder name, text for the mail)."""
     imported, review = [], []
     os.makedirs(os.path.dirname(BEETS_DB), exist_ok=True)
     first_new = album_playlists.max_album_id(BEETS_DB)
@@ -222,7 +250,7 @@ def import_albums(dry_run=False):
     for path in album_dirs(INBOX):
         name = os.path.basename(path)
         if dry_run:
-            review.append(name)
+            review.append((name, name))
             continue
         cmd = ["beet", "-c", config, "-l", BEETS_DB, "-d", LIBRARY,
                "-vv", "import", path]
@@ -233,10 +261,10 @@ def import_albums(dry_run=False):
             os.path.splitext(f)[1].lower() in AUDIO
             for _d, _s, fs in os.walk(path) for f in fs)
         if r.returncode != 0 and still_there:
-            review.append(f"{name}  (beets error: {r.stderr.strip()[-120:]})")
+            review.append((name, f"{name}  (beets error: {r.stderr.strip()[-120:]})"))
         elif still_there:
-            review.append(review_line(
-                name, best_candidate(r.stdout + "\n" + r.stderr), path))
+            review.append((name, review_line(
+                name, best_candidate(r.stdout + "\n" + r.stderr), path)))
         else:
             imported.append(name)
             shutil.rmtree(path, ignore_errors=True)   # beets leaves the empty shell
@@ -301,22 +329,34 @@ def main():
             emit("music", "imported", new, f"repaired unreadable file: {old}")
         for name in imported:
             emit("music", "imported", name, f"imported {name}")
-        for name in review:
-            emit("music", "review", name.split("\n")[0],
-                 f"left for beets review: {name.split(chr(10))[0]}")
+    # Albums stay in the Inbox until dealt with, so only report the ones that are
+    # new or changed since they were last reported.
+    seen = {} if args.dry_run else load_reviewed()
+    current = {name: signature(os.path.join(INBOX, name)) for name, _text in review}
+    new = [(name, text) for name, text in review if seen.get(name) != current[name]]
+    if not args.dry_run:
+        for name, text in new:
+            title = text.split("\n")[0]
+            emit("music", "review", title, f"left for beets review: {title}")
 
-    if (imported or review or moved or repaired) and not args.no_mail and not args.dry_run:
+    mailed = False
+    if (imported or new or moved or repaired) and not args.no_mail and not args.dry_run:
         lines = []
         if repaired:
             lines += ["Replaced unreadable files (old copies are in .helm-trash):"] + \
                      [f"  ~ {new}" for _old, new in repaired] + [""]
         if imported:
             lines += [f"Imported into {LIBRARY}:"] + [f"  + {n}" for n in imported]
-        if review:
+        if new:
             lines += ["", f"Left in {INBOX} (beets was not confident -- run "
-                      "`beet import` on them yourself):"] + [f"  ? {n}" for n in review]
-        mail(f"Soulseek: {len(imported)} imported, {len(review)} need review",
-             "\n".join(lines))
+                      "`beet import` on them yourself):"] + [f"  ? {t}" for _n, t in new]
+        mailed = mail(f"Soulseek: {len(imported)} imported, {len(new)} need review",
+                      "\n".join(lines))
+    if not args.dry_run:
+        # Forget albums that have left the Inbox; record new ones only once the
+        # mail is actually out, so a failed send is retried.
+        save_reviewed({name: sig for name, sig in current.items()
+                       if seen.get(name) == sig or mailed})
     return 0
 
 
