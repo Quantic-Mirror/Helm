@@ -8,7 +8,7 @@ there is no new state here, only a different rendering of the existing events.
 
 Two distinct conditions, because they mean different things:
 
-  FAILED  — a stage emitted status "error". Something ran and broke. Mail it.
+  FAILED  — a stage emitted status "failed". Something ran and broke. Mail it.
   STALE   — a stage has emitted nothing at all for STALE_HOURS. This is the
             failure mode that emits no event: a dead timer, a cron that stopped,
             a host that was down when the job should have run. Nothing in the
@@ -54,6 +54,8 @@ STAGES = [
     ("hermes_backup", "Hyperion Hermes -> R2"),
     # VPS data (Forgejo, mail, slskd, ...) -> hyperion + R2 (hyperion-vps-backup.timer).
     ("vps_backup", "VPS -> hyperion + R2"),
+    # popcorn's Vaultwarden data (~/vaultwarden/backup.sh, vaultwarden-backup.timer).
+    ("vaultwarden", "Vaultwarden -> R2"),
 ]
 
 TIMEOUT = 20
@@ -162,14 +164,14 @@ def main():
             stale.append(f"{label}: no events have ever been recorded")
             continue
 
-        mark = {"ok": "OK", "started": "RUNNING", "error": "FAILED"}.get(status, status)
+        mark = {"ok": "OK", "started": "RUNNING", "failed": "FAILED"}.get(status, status)
         when = ""
         if ts:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
         detail = " ".join(x for x in (when, f"({age_txt})", name) if x)
         rows.append(f"  {label:<22} {mark:<8} {detail}")
 
-        if status == "error":
+        if status == "failed":
             failures.append(f"{label}: last run FAILED ({age_txt})")
         elif ts is not None and (now - ts) > STALE_HOURS * 3600:
             # Guard ts explicitly: a malformed event with no timestamp would
