@@ -1,50 +1,58 @@
 # Helm
 
-A self-hosted personal dashboard. Bookmarks, YouTube feeds, calendar, news feeds, widgets, and multi-device sync — served by a stdlib-only Python backend. Runs bare-metal or in a container (see [CONTAINER_SETUP.md](CONTAINER_SETUP.md)).
+A self-hosted personal dashboard: bookmarks, feeds, calendar, widgets, music tools, and multi-device sync, served by a stdlib-only Python backend. Runs bare-metal or in a container (see [CONTAINER_SETUP.md](CONTAINER_SETUP.md)).
 
 ---
 
 ## Screenshots
-![Main Page](screenshots/helm_main.png)
+![Main page](screenshots/helm_main.png)
 ![YouTube Feeds](screenshots/helm_youtube.png)
-![News Feeds](screenshots/helm_news.png)
-![Calendar](screenshots/helm_calendar.png)
-
 
 ---
 
 ## Features
 
-- **Bookmarks** - folders, drag-and-drop reordering, favorites, recently added, search, import/export (Netscape HTML and JSON), pin to favorites
-- **YouTube Feeds** - add channels by ID or handle, video carousel per channel, Invidious support, sort by manual/alphabetical/recently active
-- **News Feeds** - RSS 2.0 and Atom sources, per-source cards and a combined chronological timeline, auto-detection of feed URL from a site URL
-- **Calendar** - event scheduler with configurable reminders
-- **Audio Grabber** - download audio from a URL via yt-dlp (runs on a separate host, proxied through `/api/audio/*`)
-- **musicXplorer** - favorite a SomaFM now-playing track and get a YouTube embed, official site/YouTube channel/Wikipedia links (via MusicBrainz + Wikidata), and ListenBrainz-powered related-artist discovery
-- **Wiki** - Markdown wiki (LeafWiki), iframed cross-origin through a TLS reverse proxy (`leafwiki-proxy`)
-- **Journal** - encrypted diary (DailyTxT), iframed the same way through `dailytxt-proxy`
-- **Backup Pipeline** - observability for external backup jobs; scripts POST status events to `/api/backup-events`, shown as per-stage status lights and a live event feed
-- **Services page** - status of the sibling Docker containers (`helm`, `searxng-core`), with start/stop/restart for the controllable ones
-- **Log viewer** - realtime `docker logs` for the monitored services, filterable per service, error/warning/info levels
-- **Multi-device sync** - the Python backend is the canonical store; changes push and pull silently across all devices on the network
-- **Rolling backups** - the server automatically snapshots state on every save, keeping the 10 most recent
-- **Encrypted config export** - AES-256-GCM via the browser's Web Crypto API; no external library
-- **Optional API access token** - when `helm_token.txt` exists in the state dir, every `/api/*` route requires a shared bearer token; set per-device via the Data ▾ menu's 🔑 Access Token item. Disabled (fail-open) when the file is absent.
-- **In-app article reader** - click any news headline to open a clean reader pane without leaving the page
-- **HTTPS** - auto-detected from `cert.pem` / `key.pem` in the state dir
-- **Browser extension** - save any page to Helm from the toolbar, with folder selection and already-bookmarked indicator
-- **Weather widget**
-- **On This Day Widget** - random fact for the current date with link to article
-- **Sun & Moon Widget**
-- **To-Do Widget**
-- **Clock / Timer Widget**
-- **Search Widget** - Search via SearXNG (containerized alongside Helm), Startpage, YouTube
-- **Notes Widget**
-- **Random Wikipedia Article Widget**
-- **SomaFM Now Playing / Lyrics Widgets** - current track on a SomaFM channel, with lyrics lookup
-- **Host Stats Widget** - Shows CPU, Memory, Disk usage
-- **Quote Of The Day Widget**
+Tabs can be shown or hidden from the **Tabs ▾** menu. Music, Wiki, Journal, Reader, History and Logs start hidden on a fresh install.
 
+### Tabs
+
+- **Bookmarks** - Bookmark columns with drag-and-drop, tags, favorites, search, and folder sorting. Imports and exports Netscape HTML and JSON.
+- **YouTube Feeds** - Follow channels by ID or handle and browse their latest videos in a carousel per channel. Videos can open on YouTube or an Invidious instance.
+- **News** - RSS and Atom sources shown as per-source cards or one combined timeline. Headlines open in a built-in reader.
+- **Calendar** - Events in month or agenda view, with configurable reminders and an upcoming-events strip on the dashboard.
+- **Services** - Status of the monitored Docker containers, with start/stop/restart for the controllable ones. Also shows network addresses and Tailscale peers.
+- **Music** - Manage and grow a music library, in five sections:
+  - *Releases*: recent indie-pop and related albums from MusicBrainz, which you can save or dismiss.
+  - *Discover*: pick an artist from your library to see similar artists and the studio albums you're missing.
+  - *Soulseek*: search your library and Soulseek together, then download from a chosen source through slskd.
+  - *Library health*: find low-quality, incomplete, duplicate, unreadable or poorly tagged files (see [LIBRARY-HEALTH-GUIDE.md](LIBRARY-HEALTH-GUIDE.md)).
+  - *Favorites*: save tracks from YouTube links, watch them with synced lyrics, explore related artists, and send them to Soulseek.
+- **Wiki** - A Markdown wiki ([LeafWiki](https://github.com/perber/leafwiki)) embedded through a TLS proxy.
+- **Journal** - An encrypted diary ([DailyTxT](https://github.com/PhiTux/DailyTxT)) embedded the same way.
+- **Reader** - [FreshRSS](https://freshrss.org), embedded for full feed reading.
+- **History** - Browser-history search with [Hister](https://github.com/asciimoo/hister). Press `\\` anywhere for a quick search.
+- **Logs** - Live `docker logs` for the monitored services, filterable by service, level and text.
+
+### Dashboard widgets
+
+- **Search** - Search with SearXNG (runs alongside Helm), Startpage or YouTube.
+- **Weather** and **Sun & Moon** - Local conditions, sunrise/sunset and moon phase.
+- **Notes** and **To Do** - Quick notes and a checklist.
+- **Clock** - Clock and timer.
+- **Sys Stats** - CPU, memory and disk usage of the host.
+- **SomaFM Now Playing** and **SomaFM Lyrics** - Current track on a SomaFM station, with lyrics. Can also control a background radio player on the audio host.
+- **On This Day**, **Random Wikipedia Article**, **Quote of the Day** and **Comics** - Daily reading.
+- **Password Vault** - Search and manage a `pass` password store running on a separate host.
+
+### General
+
+- **Profiles** - Personal and Work profiles, each with its own bookmarks and YouTube channels.
+- **Multi-device sync** - The server holds the canonical state; changes sync silently across devices.
+- **Backups and export** - Rolling server snapshots (10 most recent), plus plain or AES-256-GCM encrypted config export.
+- **Themes** - Default and terminal themes, custom backgrounds and adjustable density.
+- **Mail indicator** - Unread notification count on the logo and favicon.
+- **Access token and HTTPS** - Optional bearer token for `/api/*` (`helm_token.txt`, set per device under Data ▾), and HTTPS when `cert.pem` / `key.pem` are present.
+- **Bookmarklet and Firefox extension** - Save the current page to Helm.
 
 ---
 
@@ -59,15 +67,17 @@ A self-hosted personal dashboard. Bookmarks, YouTube feeds, calendar, news feeds
 
 ```
 helm/
-├── index.html              # The entire frontend — one file
+├── index.html              # Frontend markup
+├── static/                 # Frontend scripts (js/) and styles (css/), no build step
+├── scripts/                # Timer jobs, digests, Soulseek/library tooling, tests
 ├── helm_server.py          # Python backend: static files, feed proxy, state sync,
 │                           #   service/log monitoring, vault + audio proxies
 ├── vault_server.py         # Standalone pass-backed password vault (runs on a separate host)
 ├── vault_api.py            #   its request logic
-├── audio_grabber_server.py # Standalone yt-dlp audio downloader (runs on a separate host)
+├── audio_grabber_server.py # Music library, discovery, yt-dlp info and radio control (runs on the audio host)
 ├── emit_event.py           # CLI used by external backup scripts to POST to /api/backup-events
-├── helm_tls_proxy.py       # Generic TLS reverse proxy that fronts LeafWiki and DailyTxT
-│                           #   so they can be iframed cross-origin (leafwiki-proxy, dailytxt-proxy)
+├── helm_tls_proxy.py       # Generic TLS reverse proxy that fronts LeafWiki, DailyTxT and FreshRSS
+│                           #   so they can be iframed cross-origin
 ├── manifest.json           # PWA manifest
 ├── sw.js                   # Service worker (offline app shell cache)
 ├── icon-192.png            # PWA icon
@@ -75,7 +85,7 @@ helm/
 ├── helm-extension/         # Firefox browser extension
 │   └── manifest.json + background/ popup/ content/ icons/
 ├── Dockerfile.helm         # Container image (code baked in)
-├── docker-compose.yml      # helm, leafwiki(-proxy), dailytxt(-proxy), searxng services
+├── docker-compose.yml      # helm, leafwiki, dailytxt, freshrss (+ proxies), searxng, autoheal
 ├── CONTAINER_SETUP.md      # Container / VPS deployment guide
 ├── client-fixes/          # Scripts for the *browser* machine, not the server:
 │   └── tailscale-windscribe-fix.{sh,service}  #   keeps Tailscale reachable under Windscribe
@@ -218,6 +228,8 @@ The backend exposes several endpoints alongside serving the static files:
 | `/api/proxy?url=` | GET | CORS proxy for RSS/Atom feed fetching (`http`/`https` only) |
 | `/api/sysstats` | GET | Host CPU, memory, disk, and uptime for the Host Stats widget |
 | `/api/network` | GET | Private/public IPv4 & IPv6 for the Services page network card |
+| `/api/tailscale` | GET | Tailscale peer status |
+| `/api/notifications` | GET / POST | Unread notifications for the mail indicator |
 | `/api/backups` | GET | List of rolling state snapshots |
 | `/api/backups/<file>` | GET | Download one snapshot (path-traversal guarded) |
 | `/api/services` | GET | Status of the monitored Docker containers |
@@ -226,6 +238,9 @@ The backend exposes several endpoints alongside serving the static files:
 | `/api/backup-events` | GET | Backup-pipeline event feed (`{events, updated_at}`) |
 | `/api/backup-events` | POST | Ingest one event — requires `X-Backup-Token` (see `emit_event.py`) |
 | `/api/vault/*` | GET / POST | Proxied to `vault_server.py` on the vault host (shared-token auth) |
+| `/api/slskd/*` | GET / POST | Soulseek search, download and staging |
+| `/api/search/library?q=` | GET | Search the music library index |
+| `/api/releases` | GET | Recent releases from MusicBrainz (cached) |
 | `/api/audio/*` | GET / POST | Proxied to `audio_grabber_server.py` on the audio host (shared-token auth) |
 | `/api/musicxplorer/bandinfo?artist=` | GET | Official links (MusicBrainz + Wikidata) and related artists (ListenBrainz labs API) in one call — no API key needed |
 
