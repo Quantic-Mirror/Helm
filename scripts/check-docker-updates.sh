@@ -29,14 +29,12 @@ running_containers() {
     docker ps --format '{{.Names}}|{{.Image}}|{{.ID}}'
 }
 
-# Container images built on this host rather than pulled from a registry
-# (helm, the *-proxy images). There is nothing upstream to compare against, so
-# they are expected to be UNKNOWN — they are NOT a failure.
+# Container images built on this host rather than pulled from a registry. They
+# have no RepoDigests and nothing upstream to compare against, so they are
+# skipped, not reported as unverified. A failed inspect prints nothing rather
+# than "[]", so it still ends up reported.
 is_local_build() {
-    case "$1" in
-        helm|helm-*|*-proxy) return 0 ;;
-        *) return 1 ;;
-    esac
+    [[ "$(docker image inspect "$1" --format '{{json .RepoDigests}}' 2>/dev/null)" == "[]" ]]
 }
 
 # Best-effort remote CONFIG digest for an image ref, or empty when unknown.
