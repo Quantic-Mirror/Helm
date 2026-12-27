@@ -132,6 +132,37 @@ local_manifest_digest() {
         | grep '@' | sed 's/.*@//'
 }
 
+# Images their publisher rebuilds on a schedule get a new digest every day with no
+# code change, so digest comparison mails about them every morning. For these,
+# "newer" means the source repo has a commit later than the running image's build.
+source_repo() {
+    case "$1" in
+        willfarrell/autoheal|willfarrell/autoheal:latest) echo willfarrell/docker-autoheal ;;
+    esac
+}
+
+# Epoch seconds of the newest commit on the repo's default branch; empty on any failure.
+source_commit_time() {
+    local date
+    date=$(timeout 20 python3 - "$1" <<'PYEOF' 2>/dev/null
+import json, sys, urllib.request
+url = f"https://api.github.com/repos/{sys.argv[1]}/commits?per_page=1"
+with urllib.request.urlopen(url, timeout=15) as r:
+    print(json.load(r)[0]["commit"]["committer"]["date"])
+PYEOF
+    ) && [[ -n "$date" ]] && date -d "$date" +%s
+}
+
+# Compose project dir the container was created from, so the mail can say where
+# to run the update. Containers outside ~/helm (stalwart, slskd, ...) are NOT
+# touched by a compose run in ~/helm.
+add_update() {
+    local name="$1" ref="$2" cid="$3" wd
+    updates+=("$name"$'\t'"$ref")
+    wd=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$cid" 2>/dev/null)
+    update_dirs["${wd:-unknown}"]=1
+}
+
 remote_digest() {
     local ref="$1"
     # An image with an explicit digest pinned is never going to drift.
@@ -204,6 +235,20 @@ while IFS='|' read -r name ref cid; do
         continue
     fi
 
+    repo=$(source_repo "$ref")
+    if [[ -n "$repo" ]]; then
+        committed=$(source_commit_time "$repo")
+        built=$(docker image inspect "$(container_digest "$cid")" --format '{{.Created}}' 2>/dev/null)
+        [[ -n "$built" ]] && built=$(date -d "$built" +%s)
+        if [[ -z "$committed" || -z "$built" ]]; then
+            unknown=$((unknown + 1))
+            unknown_names+=("$name"$'\t'"$ref")
+        elif (( committed > built )); then
+            add_update "$name" "$ref" "$cid"
+        fi
+        continue
+    fi
+
     remote=$(remote_digest "$ref")
     # Which local digest is comparable depends on how remote_digest resolved it:
     #   - Hub images resolve via hub.docker.com, which reports the MANIFEST
@@ -235,12 +280,7 @@ while IFS='|' read -r name ref cid; do
     # Current iff the remote digest appears anywhere in that list -- do not
     # require it to be the first/only line.
     if ! grep -qxF "$remote" <<< "$local_digest"; then
-        updates+=("$name"$'\t'"$ref")
-        # Compose project dir the container was created from, so the mail can
-        # say where to run the update. Containers outside ~/helm (stalwart,
-        # slskd, ...) are NOT touched by a compose run in ~/helm.
-        wd=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$cid" 2>/dev/null)
-        update_dirs["${wd:-unknown}"]=1
+        add_update "$name" "$ref" "$cid"
     fi
 done < <(running_containers)
 
