@@ -328,6 +328,12 @@ def apply_date_fixes(items):
     return _apply_tag_fixes("date", date_fixes(), items)
 
 
+def _write_atomic(path, text):
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
 def export_nodate_folders():
     """Folders of albums with no date and no folder year, for Picard or beets."""
     root = library_index.LIBRARY_DIR
@@ -340,8 +346,7 @@ def export_nodate_folders():
                      if f and f not in have and any(r[4] for r in rs) and not any(r[5] for r in rs))
     os.makedirs(EXPORT_DIR, exist_ok=True)
     txt = os.path.join(EXPORT_DIR, "no-date-folders.txt")
-    with open(txt, "w") as f:
-        f.write("".join(p + "\n" for p in folders))
+    _write_atomic(txt, "".join(p + "\n" for p in folders))
     return {"count": len(folders), "dir": EXPORT_DIR, "txt": txt}
 
 
@@ -355,10 +360,8 @@ def export_missing_tags():
                    if not is_blocked(r[3] or r[2] or "") and not ((r[3] or r[2]) and r[1] and r[4]))
     os.makedirs(EXPORT_DIR, exist_ok=True)
     txt, m3u = (os.path.join(EXPORT_DIR, "missing-tags." + e) for e in ("txt", "m3u"))
-    with open(txt, "w") as f:
-        f.write("".join(p + "\n" for p in paths))
-    with open(m3u, "w") as f:
-        f.write("#EXTM3U\n" + "".join(p + "\n" for p in paths))
+    _write_atomic(txt, "".join(p + "\n" for p in paths))
+    _write_atomic(m3u, "#EXTM3U\n" + "".join(p + "\n" for p in paths))
     return {"count": len(paths), "dir": EXPORT_DIR, "txt": txt, "m3u": m3u}
 
 

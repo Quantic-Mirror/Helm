@@ -19,8 +19,8 @@ untracked directory into a commit, without needing an LLM call):
   2. .innerHTML assignment without escHtml() (this codebase's established
      XSS-safe-interpolation convention)
   3. eval/exec, shell=True, pickle.loads
-  4. Commits touching 3+ unrelated top-level paths (the client-fixes/ class
-     of mistake -- verify-not-auto-flag, since legitimately broad commits
+  4. Commits touching 3+ top-level paths, one outside the normal root/
+     static/scripts layout (the client-fixes/ class of mistake -- verify-not-auto-flag, since legitimately broad commits
      exist)
   5. The /api/* blanket auth-gate lines still present verbatim in
      helm_server.py (regression check, not a per-route check -- new routes
@@ -148,7 +148,7 @@ def check_secrets(findings):
 
 def check_innerhtml(findings):
     for path, lineno, line in added_lines_by_file():
-        if not path.endswith(".html"):
+        if not path.endswith((".html", ".js")):
             continue
         if ".innerHTML" not in line or "=" not in line:
             continue
@@ -200,7 +200,9 @@ def check_scattered_commits(findings):
             continue
         files = [f for f in out.splitlines() if f.strip()]
         top_dirs = {f.split("/")[0] if "/" in f else "." for f in files}
-        if len(top_dirs) >= 3:
+        # A normal feature spans root (server, index.html, sw.js), static/ and
+        # scripts/; only something outside that layout suggests a stray sweep.
+        if len(top_dirs) >= 3 and top_dirs - {".", "static", "scripts"}:
             findings.append({
                 "category": "Commit touches 3+ unrelated paths",
                 "where": f"{sha[:8]} \"{subject}\"",

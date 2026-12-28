@@ -99,9 +99,10 @@ def beets_config(interactive=False):
         text = text.replace("quiet: yes", "quiet: no")
         path = RUNTIME_CONFIG.replace(".runtime.", ".accept.")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(text)
+    os.replace(path + ".tmp", path)
     return path
 
 

@@ -49,9 +49,10 @@ def write_playlists(db, library, after_id, log=print):
             if os.path.exists(dest):
                 continue
             os.makedirs(out_dir, exist_ok=True)
-            with open(dest, "w", encoding="utf-8") as f:
+            with open(dest + ".tmp", "w", encoding="utf-8") as f:
                 f.write("#EXTM3U\n#PLAYLIST:" + f"{artist} - {album}\n")
                 f.writelines(os.path.relpath(p, out_dir) + "\n" for p in files)
+            os.replace(dest + ".tmp", dest)
             written.append(name)
             log(f"playlist: {name} ({len(files)} tracks)")
     finally:

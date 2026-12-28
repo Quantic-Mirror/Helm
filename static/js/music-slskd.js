@@ -87,7 +87,7 @@ async function showRelated(name) {
     st.textContent = d.related.length ? `Related to ${name}` : `No related artists found for ${name}.`;
     list.innerHTML = '<div class="bp-events-list">' + d.related.map(a => `
       <div class="bp-event-row">
-        <span class="bp-event-name"><a href="https://musicbrainz.org/artist/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.name)}</a></span>
+        <span class="bp-event-name"><a href="https://musicbrainz.org/artist/${escHtml(a.mbid)}" target="_blank" rel="noopener">${escHtml(a.name)}</a></span>
         <span class="bp-event-message">${a.owned ? 'in your library' : ''}</span>
         <button class="btn discover-search" data-name="${escHtml(a.name)}">Soulseek</button>
       </div>`).join('') + '</div>';
@@ -107,7 +107,7 @@ async function showMissing(name) {
     el.innerHTML = `<div class="slskd-staged-head">Missing from your collection (${d.missing.length})</div>`
       + (d.missing.length ? '<div class="bp-events-list">' + d.missing.map(a => `
       <div class="bp-event-row">
-        <span class="bp-event-name"><a href="https://musicbrainz.org/release-group/${a.mbid}" target="_blank" rel="noopener">${escHtml(a.title)}</a></span>
+        <span class="bp-event-name"><a href="https://musicbrainz.org/release-group/${escHtml(a.mbid)}" target="_blank" rel="noopener">${escHtml(a.title)}</a></span>
         <span class="bp-event-message">${escHtml(a.year)}</span>
         <button class="btn discover-search" data-name="${escHtml(d.artist + ' ' + a.title)}">Soulseek</button>
       </div>`).join('') + '</div>'
